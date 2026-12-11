@@ -1,40 +1,39 @@
 import { isRecord } from './value-guards.ts'
-export interface SanitizedPetBehaviorDefinition {
-  row: number
-  frames?: number
-  frameDurations?: number[]
+import {
+  PET_ATLAS_MAX_ROWS,
+  PET_MOTION_MAX_FRAMES,
+  PET_MOTION_MAX_FRAME_MS,
+  PET_MOTION_MIN_FRAME_MS,
+  PET_MOTION_NAMES,
+  petMotionFitsAtlas,
+  type PetAtlasGrid,
+  type PetMotionManifest,
+  type PetMotionOverride,
+} from '../src/types/pet-atlas.ts'
+
+export type SanitizedPetBehaviorDefinition = PetMotionOverride
+export type SanitizedPetBehaviorManifest = PetMotionManifest
+
+function isBoundedInteger(value: unknown, min: number, max: number): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max
 }
-
-export type SanitizedPetBehaviorManifest = Partial<Record<'walk' | 'sleep', SanitizedPetBehaviorDefinition>>
-
-const BEHAVIOR_NAMES = ['walk', 'sleep'] as const
-const MAX_ROW = 10
-const MAX_FRAMES = 16
-const MIN_FRAME_MS = 60
-const MAX_FRAME_MS = 3_000
 
 function parseDefinition(value: unknown): SanitizedPetBehaviorDefinition | undefined {
   if (!isRecord(value)) return undefined
-  const row = value.row
-  if (typeof row !== 'number' || !Number.isSafeInteger(row) || row < 0 || row > MAX_ROW) return undefined
-
-  const frames = value.frames
-  const frameDurations = value.frameDurations
-  if (frames !== undefined && (typeof frames !== 'number' || !Number.isSafeInteger(frames) || frames < 1 || frames > MAX_FRAMES)) {
-    return undefined
-  }
+  const { row, frames, frameDurations } = value
+  if (!isBoundedInteger(row, 0, PET_ATLAS_MAX_ROWS - 1)) return undefined
+  if (frames !== undefined && !isBoundedInteger(frames, 1, PET_MOTION_MAX_FRAMES)) return undefined
 
   let safeDurations: number[] | undefined
   if (frameDurations !== undefined) {
-    if (!Array.isArray(frameDurations) || frameDurations.length < 1 || frameDurations.length > MAX_FRAMES) {
+    if (!Array.isArray(frameDurations) || frameDurations.length < 1 || frameDurations.length > PET_MOTION_MAX_FRAMES) {
       return undefined
     }
-    safeDurations = frameDurations.map(value => (
-      typeof value === 'number' && Number.isFinite(value)
-        ? Math.round(Math.max(MIN_FRAME_MS, Math.min(MAX_FRAME_MS, value)))
-        : NaN
-    ))
-    if (safeDurations.some(value => !Number.isFinite(value))) return undefined
+    safeDurations = []
+    for (const duration of frameDurations) {
+      if (typeof duration !== 'number' || !Number.isFinite(duration)) return undefined
+      safeDurations.push(Math.round(Math.max(PET_MOTION_MIN_FRAME_MS, Math.min(PET_MOTION_MAX_FRAME_MS, duration))))
+    }
   }
 
   return {
@@ -44,12 +43,29 @@ function parseDefinition(value: unknown): SanitizedPetBehaviorDefinition | undef
   }
 }
 
-export function parsePetBehaviorManifest(value: unknown): SanitizedPetBehaviorManifest | undefined {
-  if (!isRecord(value)) return undefined
+export interface PetBehaviorManifestParseResult {
+  manifest: SanitizedPetBehaviorManifest | undefined
+  outOfRange: boolean
+}
+
+// 沒有 `grid` 時只做格式與上下限檢查，畫面端載入圖後會再用實際尺寸篩一次。
+export function parsePetBehaviorManifestDetailed(value: unknown, grid?: PetAtlasGrid): PetBehaviorManifestParseResult {
+  if (!isRecord(value)) return { manifest: undefined, outOfRange: false }
   const result: SanitizedPetBehaviorManifest = {}
-  for (const name of BEHAVIOR_NAMES) {
+  let outOfRange = false
+  for (const name of PET_MOTION_NAMES) {
+    if (!Object.hasOwn(value, name)) continue
     const definition = parseDefinition(value[name])
-    if (definition) result[name] = definition
+    if (!definition) continue
+    if (grid && !petMotionFitsAtlas(definition, grid)) {
+      outOfRange = true
+      continue
+    }
+    result[name] = definition
   }
-  return Object.keys(result).length > 0 ? result : undefined
+  return { manifest: Object.keys(result).length > 0 ? result : undefined, outOfRange }
+}
+
+export function parsePetBehaviorManifest(value: unknown, grid?: PetAtlasGrid): SanitizedPetBehaviorManifest | undefined {
+  return parsePetBehaviorManifestDetailed(value, grid).manifest
 }

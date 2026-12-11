@@ -2,6 +2,7 @@ import { isIP } from 'node:net'
 import { parsePetBehaviorManifest } from './pet-behavior-manifest.ts'
 import { normalizePluginEventSourceFamily } from './plugin-event-source.ts'
 import { PanelThemeValidationError, parsePanelThemes } from './plugin-panel-themes.ts'
+import { SUPPORTED_LOCALES } from '../src/types/locale.ts'
 import { PLUGIN_CONTRIBUTION_REGISTRY } from '../src/types/plugin.ts'
 import { isPluginId, isPluginCommandId, isSemverCore } from '../src/types/id-patterns.ts'
 import type {
@@ -37,7 +38,6 @@ export type PluginManifestError =
 
 export type PluginManifestParseResult =
   | { ok: true; manifest: PluginManifest }
-  /** `diagnostic` 是經過清理、最多 200 字元的作者提示（僅限面板主題）。 */
   | { ok: false; error: string; diagnostic?: string }
 
 class ManifestValidationError extends Error {
@@ -71,7 +71,7 @@ function normalizePlainText(value: unknown, maxLength: number): string | null {
 }
 
 function parseLocalizedText(value: unknown, maxLength: number): PluginLocalizedText | null {
-  if (!isRecord(value) || !hasOnlyKeys(value, ['zh-TW', 'en-US'])) return null
+  if (!isRecord(value) || !hasOnlyKeys(value, SUPPORTED_LOCALES)) return null
   const zhTW = normalizePlainText(value['zh-TW'], maxLength)
   const enUS = normalizePlainText(value['en-US'], maxLength)
   if (!zhTW || !enUS) return null
@@ -106,7 +106,6 @@ function normalizeRelativePath(value: unknown, extension: readonly string[]): st
   return normalized
 }
 
-/** Validate a DNS hostname or a manifest wildcard host (for example *.example.com). */
 export function isValidPluginNetworkHost(value: unknown, allowWildcard = true): value is string {
   if (typeof value !== 'string' || value.length === 0 || value.length > 253) return false
   const host = value.toLowerCase()
@@ -236,7 +235,7 @@ function parseManifest(value: unknown): PluginManifest {
   if (value.icon !== undefined && !icon) reject('invalid_path')
 
   if (!isRecord(value.permissions) || !hasOnlyKeys(value.permissions, [
-    'network', 'links', 'secrets', 'schedule', 'storage', 'agentStatus',
+    'network', 'links', 'secrets', 'schedule', 'storage', 'agentStatus', 'localPorts',
   ])) reject('invalid_permissions')
   const permissions: PluginManifest['permissions'] = {}
   if (value.permissions.network !== undefined) {
@@ -281,6 +280,18 @@ function parseManifest(value: unknown): PluginManifest {
     if (permission !== undefined) {
       if (typeof permission !== 'boolean') reject('invalid_permissions')
       permissions[key] = permission
+    }
+  }
+  if (value.permissions.localPorts !== undefined) {
+    const localPorts = value.permissions.localPorts
+    if (!isRecord(localPorts) || !hasOnlyKeys(localPorts, ['list', 'openInBrowser', 'terminate']) || localPorts.list !== true
+      || (localPorts.openInBrowser !== undefined && typeof localPorts.openInBrowser !== 'boolean')
+      || (localPorts.terminate !== undefined && typeof localPorts.terminate !== 'boolean')
+      || permissions.network || permissions.links) reject('invalid_permissions')
+    permissions.localPorts = {
+      list: true,
+      ...(localPorts.openInBrowser === undefined ? {} : { openInBrowser: localPorts.openInBrowser }),
+      ...(localPorts.terminate === undefined ? {} : { terminate: localPorts.terminate }),
     }
   }
   const secretSet = new Set(permissions.secrets ?? [])
@@ -402,8 +413,7 @@ function parseManifest(value: unknown): PluginManifest {
     }
   }
   if (!entry) {
-    // 無 Worker：沒有權限，且宣告的每項貢獻都是
-    // 無 Worker 類型（skins、panelThemes）並至少含一個項目。
+    // 無 Worker 的插件不能有權限，且每項貢獻都必須是無 Worker 類型並至少含一個項目。
     const workerlessContributionIds = new Set(Object.entries(PLUGIN_CONTRIBUTION_REGISTRY)
       .filter(([, definition]) => 'allowsWorkerlessPlugin' in definition && definition.allowsWorkerlessPlugin === true)
       .map(([id]) => id))
