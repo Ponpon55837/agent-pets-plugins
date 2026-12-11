@@ -12,6 +12,6 @@
     "check-rules": "node scripts/sync-app-rules.mjs"
   },
   "dependencies": {
-    "fflate": "0.8.3"
+    "fflate": "0.8.4"
   }
 }
