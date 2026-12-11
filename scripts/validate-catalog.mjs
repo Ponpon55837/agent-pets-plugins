@@ -16,6 +16,7 @@ import { appendFileSync, lstatSync, readFileSync, readdirSync, statSync } from '
 import { isIP } from 'node:net'
 import { join, relative, sep } from 'node:path'
 import { unzipSync } from 'fflate'
+import { readVendorManifest } from './lib/app-rules.mjs'
 import { parsePluginManifest } from './vendor/agent-pets/electron/plugin-manifest.ts'
 import {
   PANEL_THEME_FONT_MAX_BYTES,
@@ -45,6 +46,9 @@ const MANIFEST_MAX_BYTES = 256 * 1024
 const ARCHIVE_EXTENSIONS = new Set(['.js', '.json', '.png', '.webp', '.html', '.css', '.woff2'])
 // Apps before 1.12.0 reject `panelThemes`, and hide catalog versions that set `minAppVersion`.
 const PANEL_THEMES_MIN_APP_VERSION = '1.12.0'
+// Invariant: the vendored rules' app version >= every minAppVersion in the catalog. A
+// plugin built for a newer app cannot be judged by older rules.
+const RULES_APP_VERSION = readVendorManifest().appVersion
 const ALLOWED_HOSTS = new Set([
   'raw.githubusercontent.com',
   'github.com',
@@ -306,6 +310,8 @@ function validateCatalog(raw) {
       if (typeof version.apiVersion !== 'string' || !/^(0|[1-9]\d{0,3})$/.test(version.apiVersion)) error(vWhere, '`apiVersion` must be a numeric string such as "1".')
       if (version.minAppVersion !== undefined && !isMinAppVersion(version.minAppVersion)) {
         error(vWhere, '`minAppVersion` must be an app version such as "1.12.0" (major.minor.patch only, at most 32 characters).')
+      } else if (version.minAppVersion !== undefined && compareSemver(version.minAppVersion, RULES_APP_VERSION) > 0) {
+        error(vWhere, `\`minAppVersion\` is ${code(version.minAppVersion)}, but this check uses the rules of Agent Pets ${RULES_APP_VERSION}. A maintainer must first run \`node scripts/sync-app-rules.mjs --app <agent-pets> --commit <rev>\` at a ${code(version.minAppVersion)} or later app commit.`)
       }
       if (!catalogUrl(version.url)) error(vWhere, `\`url\` must be https on ${[...ALLOWED_HOSTS].join(', ')}, without credentials or a non-443 port.`)
       if (typeof version.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(version.sha256)) error(vWhere, '`sha256` must be 64 lowercase hex characters.')

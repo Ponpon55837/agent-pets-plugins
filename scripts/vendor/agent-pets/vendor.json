@@ -2,7 +2,24 @@
   "repository": "https://github.com/Ponpon55837/agent-pets",
   "licence": "MIT",
   "commit": "9c139c7dcecb8aa98aa5016928f2eba0bbd078f5",
+  "appVersion": "1.14.8",
   "files": [
+    {
+      "path": "electron/panel-theme-color.ts",
+      "sha256": "49b8b4e5a5544a6a13d7dea1bd5776cfe270da7dfd3a4fc13b63d44c5c6cf2d8"
+    },
+    {
+      "path": "electron/pet-behavior-manifest.ts",
+      "sha256": "e3980c49a1eadb69a543a23ef7ba20ff430e9679fc58aa724db1fd7605bf1949"
+    },
+    {
+      "path": "electron/pet-sprite-validation.ts",
+      "sha256": "2f6d52529590f06c5d21fddc848ee49172a39980dc64e34eee1fa6b8991dc057"
+    },
+    {
+      "path": "electron/plugin-event-source.ts",
+      "sha256": "234b772aa526e9352af64c390a4efd9106ba95978e2d1e1d54a3e94bbb62f3d0"
+    },
     {
       "path": "electron/plugin-manifest.ts",
       "sha256": "bca31e9a43b5e816bc3898ce467f00c61139ea9c3438e4139a27f275c45c79d8"
@@ -12,20 +29,8 @@
       "sha256": "5a7dc6718525d4ed0d7734edc6b007906459e9807db569ae046a461aabbd137b"
     },
     {
-      "path": "electron/panel-theme-color.ts",
-      "sha256": "49b8b4e5a5544a6a13d7dea1bd5776cfe270da7dfd3a4fc13b63d44c5c6cf2d8"
-    },
-    {
-      "path": "electron/pet-sprite-validation.ts",
-      "sha256": "2f6d52529590f06c5d21fddc848ee49172a39980dc64e34eee1fa6b8991dc057"
-    },
-    {
-      "path": "electron/pet-behavior-manifest.ts",
-      "sha256": "e3980c49a1eadb69a543a23ef7ba20ff430e9679fc58aa724db1fd7605bf1949"
-    },
-    {
-      "path": "electron/plugin-event-source.ts",
-      "sha256": "234b772aa526e9352af64c390a4efd9106ba95978e2d1e1d54a3e94bbb62f3d0"
+      "path": "electron/raster-image.ts",
+      "sha256": "96760d8315a0d87a3fc23978cea444f563318e6a5bea0392b11fec5c94dde517"
     },
     {
       "path": "electron/sliding-window-limiter.ts",
@@ -36,32 +41,12 @@
       "sha256": "faf507c3929a4f287c8d15494d74859421a47d34f5fb2daa7a986921273f6a5a"
     },
     {
-      "path": "electron/raster-image.ts",
-      "sha256": "96760d8315a0d87a3fc23978cea444f563318e6a5bea0392b11fec5c94dde517"
-    },
-    {
-      "path": "src/types/plugin.ts",
-      "sha256": "ac0fa35140215fa605731ce0a71573c544d296eaa518adabb01ae6c0da04de89"
-    },
-    {
-      "path": "src/types/id-patterns.ts",
-      "sha256": "8ee02ffd39009b9659a984a0b35a2c531c9e7bf00a6e58b546a8dd5a66e44b9e"
-    },
-    {
-      "path": "src/types/pet-atlas.ts",
-      "sha256": "44234b94b3c4c9d0bab7b465f7a12939c4784a0eb789e539bd14ae46a3bab925"
-    },
-    {
-      "path": "src/types/locale.ts",
-      "sha256": "6c5a64fbdc8441923e45c33fb5ca2b5eb409b386a7afb6d8c23d365e89a2de8a"
+      "path": "src/types/agent-adapter.ts",
+      "sha256": "39a43b8ff3b153fef63c213b9accc2cf72ba4a04eb80381e07c21c069520ca50"
     },
     {
       "path": "src/types/agent.ts",
       "sha256": "1f8d0ed0ad141e9875aff04aaaf671efaf9a5faff3f8fc33a4796f6b8317f90d"
-    },
-    {
-      "path": "src/types/agent-adapter.ts",
-      "sha256": "39a43b8ff3b153fef63c213b9accc2cf72ba4a04eb80381e07c21c069520ca50"
     },
     {
       "path": "src/types/capabilities.ts",
@@ -72,8 +57,24 @@
       "sha256": "9a526c86e857e0f96d5e7ce88afe4ed5d8db6a4f2381416cbf8dccab626c5c3b"
     },
     {
+      "path": "src/types/id-patterns.ts",
+      "sha256": "8ee02ffd39009b9659a984a0b35a2c531c9e7bf00a6e58b546a8dd5a66e44b9e"
+    },
+    {
       "path": "src/types/local-wire.ts",
       "sha256": "326739bdc8147255ef8eef6ded8253cfb03ee1c48541aefd60b786857259749c"
+    },
+    {
+      "path": "src/types/locale.ts",
+      "sha256": "6c5a64fbdc8441923e45c33fb5ca2b5eb409b386a7afb6d8c23d365e89a2de8a"
+    },
+    {
+      "path": "src/types/pet-atlas.ts",
+      "sha256": "44234b94b3c4c9d0bab7b465f7a12939c4784a0eb789e539bd14ae46a3bab925"
+    },
+    {
+      "path": "src/types/plugin.ts",
+      "sha256": "ac0fa35140215fa605731ce0a71573c544d296eaa518adabb01ae6c0da04de89"
     }
   ]
 }
