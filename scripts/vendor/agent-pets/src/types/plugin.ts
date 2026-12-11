@@ -1,7 +1,7 @@
-export type PluginLocalizedText = {
-  'zh-TW': string
-  'en-US': string
-}
+import type { AppLocale } from './locale.ts'
+import type { PetMotionManifest } from './pet-atlas.ts'
+
+export type PluginLocalizedText = Record<AppLocale, string>
 
 export type PluginSettingScalar = string | number | boolean
 
@@ -63,7 +63,7 @@ export interface PluginSkinContribution {
   displayName: PluginLocalizedText
   spritesheet: string
   kind: 'person' | 'animal'
-  behaviorManifest?: Record<string, { row: number; frames?: number; frameDurations?: number[] }>
+  behaviorManifest?: PetMotionManifest
 }
 
 export type PluginEventSourceState = 'thinking' | 'tool-running' | 'idle' | 'done' | 'error'
@@ -93,7 +93,6 @@ export type PluginPanelThemeColorKey =
   | 'dangerText' | 'successText' | 'warnText' | 'scrim'
   | 'infoText' | 'shadow' | 'highlight'
 
-/** 正規化後的 manifest 顏色：主機標準的 `rgb(R G B / A)` 字串（spec §3.3）。 */
 export type PluginPanelThemeColors = Partial<Record<PluginPanelThemeColorKey, string>>
 
 export interface PluginPanelThemeOverlay { color: string; opacity: number }
@@ -126,7 +125,6 @@ export interface PluginPanelThemeFontFace {
   style: 'normal' | 'italic'
 }
 
-/** 已驗證並套用預設值的 `contributes.panelThemes[]` 項目（electron/plugin-panel-themes.ts）。 */
 export interface PluginPanelThemeContribution {
   id: string
   displayName: PluginLocalizedText
@@ -137,7 +135,6 @@ export interface PluginPanelThemeContribution {
   modes: Partial<Record<'light' | 'dark', PluginPanelThemeModeDefinition>>
 }
 
-/** One registry row owns the contribution identifier, implementation entry point, and public API mapping. */
 export const PLUGIN_CONTRIBUTION_REGISTRY = Object.freeze({
   feed: { implementationFile: 'electron/plugin-feed.ts', hostApi: 'feed.notify' },
   reaction: { implementationFile: 'electron/plugin-broker.ts', hostApi: 'pet.react' },
@@ -167,7 +164,7 @@ export interface PluginContributionValueMap {
 }
 
 type AssertPluginContributionKeysMatch<T extends true> = T
-type PluginContributionRegistryCoverage = AssertPluginContributionKeysMatch<
+type _PluginContributionRegistryCoverage = AssertPluginContributionKeysMatch<
   [Exclude<PluginContributionId, keyof PluginContributionValueMap>, Exclude<keyof PluginContributionValueMap, PluginContributionId>] extends [never, never]
     ? true
     : false
@@ -181,6 +178,12 @@ export interface PluginEventSourceStatusView {
   displayName: PluginLocalizedText
   state: PluginEventSourceState
   updatedAt: number
+}
+
+export interface PluginLocalPortsPermission {
+  list: true
+  openInBrowser?: boolean
+  terminate?: boolean
 }
 
 export interface PluginManifest {
@@ -205,6 +208,7 @@ export interface PluginManifest {
     }
     storage?: boolean
     agentStatus?: boolean
+    localPorts?: PluginLocalPortsPermission
   }
   contributes: PluginContributions
 }
@@ -287,6 +291,7 @@ export const PLUGIN_ERROR_CODES = Object.freeze([
   'not_permitted', 'rate_limited', 'invalid_request', 'too_large', 'timeout', 'host_not_allowed', 'disabled',
   'queue_full', 'duplicate', 'not_found', 'too_many_enabled', 'host_unavailable', 'too_many_redirects',
   'secret_unavailable', 'secret_not_found', 'settings_invalid', 'schedule_invalid', 'agent_status_unavailable', 'denied',
+  'port_inventory_unavailable', 'entry_stale', 'not_openable', 'process_protected',
 ] as const)
 
 export type PluginErrorCode = typeof PLUGIN_ERROR_CODES[number]
