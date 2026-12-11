@@ -203,6 +203,15 @@
           "sha256": "67fbe40a05d821cf68761d2d190cc01ed56483f0a88cce5a988f6e9d5d2466fd",
           "size": 23005,
           "publishedAt": "2026-12-11T14:09:41.756Z"
+        },
+        {
+          "version": "0.3.2",
+          "apiVersion": "1",
+          "minAppVersion": "1.14.8",
+          "url": "https://raw.githubusercontent.com/Ponpon55837/agent-pets-plugins/main/packages/local-port-manager-0.3.2.agentpet-plugin",
+          "sha256": "600969064aab3b28f23faf8d831167561dfe1e7f6993bad74d1fe34c2d68443e",
+          "size": 23440,
+          "publishedAt": "2026-12-11T15:28:52.625Z"
         }
       ]
     }
