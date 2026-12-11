@@ -9,7 +9,7 @@ import { dirname, join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { zipSync } from 'fflate'
-import { readVendorManifest, vendoredDrift } from '../scripts/lib/app-rules.mjs'
+import { VENDOR_DIR, readVendorManifest, runtimeImportClosure, vendorEntries, vendoredDrift } from '../scripts/lib/app-rules.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const VALIDATOR = join(ROOT, 'scripts/validate-catalog.mjs')
@@ -182,6 +182,13 @@ test('a panel-theme version with a minAppVersion below 1.12.0 fails', () => {
   assertRejected(runCatalog('low-min-app', { entry: { minAppVersion: '1.11.5' } }), /needs Agent Pets 1\.12\.0, but `minAppVersion` is `1\.11\.5`/)
 })
 
+test('a minAppVersion above the vendored rules\' app version fails', () => {
+  const { appVersion } = readVendorManifest()
+  const [major] = appVersion.split('.')
+  const newer = `${Number(major) + 1}.0.0`
+  assertRejected(runCatalog('newer-app', { entry: { minAppVersion: newer } }), new RegExp(`uses the rules of Agent Pets ${appVersion.replaceAll('.', '\\.')}`))
+})
+
 test('a minAppVersion that is not major.minor.patch fails', () => {
   assertRejected(runCatalog('bad-min-app', { entry: { minAppVersion: '1.12.0-beta.1' } }), /`minAppVersion` must be an app version/)
 })
@@ -286,4 +293,21 @@ test('vendored app rules match the pinned hashes', () => {
   const manifest = readVendorManifest()
   assert.match(manifest.commit, /^[0-9a-f]{40}$/)
   assert.deepEqual(vendoredDrift(manifest), [])
+})
+
+test('vendor.json lists exactly the runtime-import closure of the validator\'s vendor imports', () => {
+  const read = path => readFileSync(join(VENDOR_DIR, path), 'utf8')
+  const listed = readVendorManifest().files.map(file => file.path).sort()
+  assert.deepEqual(runtimeImportClosure(vendorEntries(), read), listed)
+})
+
+test('the import closure follows runtime imports and skips type-only ones', () => {
+  const sources = {
+    'electron/a.ts': "import { b } from './b.ts'\nimport type { T } from '../src/types/t.ts'\nexport { c } from '../src/types/c.ts'\n",
+    'electron/b.ts': "import {\n  type X,\n  a,\n} from './a.ts'\n",
+    'src/types/c.ts': "import './d.ts'\n",
+    'src/types/d.ts': '',
+  }
+  assert.deepEqual(runtimeImportClosure(['electron/a.ts'], path => sources[path]), ['electron/a.ts', 'electron/b.ts', 'src/types/c.ts', 'src/types/d.ts'])
+  assert.throws(() => runtimeImportClosure(['electron/e.ts'], () => "import x from '../main/x.ts'\n"), /outside electron\/ and src\/types\//)
 })

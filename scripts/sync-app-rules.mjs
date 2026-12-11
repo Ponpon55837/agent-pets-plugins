@@ -1,22 +1,33 @@
 #!/usr/bin/env node
 // Keeps scripts/vendor/agent-pets/ a byte-for-byte copy of the Agent Pets manifest and
 // panel-theme validator at one pinned app commit (scripts/vendor/agent-pets/vendor.json).
+// The files are the runtime-import closure of what validate-catalog.mjs imports from the
+// vendor folder, computed at that commit; vendor.json records the result, never a wish list.
 //
 //   node scripts/sync-app-rules.mjs
 //       checks the vendored files against the hashes in vendor.json (exit 1 on drift)
 //   node scripts/sync-app-rules.mjs --app <agent-pets checkout>
-//       also compares them with the pinned commit, and warns when the checkout's HEAD
-//       changed any of them since
+//       also compares them, and the closure, with the pinned commit, and warns when the
+//       checkout's HEAD changed any of them since
 //   node scripts/sync-app-rules.mjs --app <agent-pets checkout> --commit <rev>
-//       copies the files from <rev> and pins vendor.json to its full hash
+//       copies the closure at <rev>, removes files that left it, and pins vendor.json to
+//       <rev>'s full hash and its package.json version
 //
 // Files are read with `git show <commit>:<path>`, so uncommitted edits are never vendored.
 
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { VENDOR_DIR, VENDOR_FILE, readVendorManifest, sha256Hex, vendoredDrift } from './lib/app-rules.mjs'
+import {
+  VENDOR_DIR,
+  VENDOR_FILE,
+  readVendorManifest,
+  runtimeImportClosure,
+  sha256Hex,
+  vendorEntries,
+  vendoredDrift,
+} from './lib/app-rules.mjs'
 
 function die(message) {
   console.error(`error: ${message}`)
@@ -36,6 +47,7 @@ const manifest = readVendorManifest()
 const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')))
 const git = (app, args) => execFileSync('git', ['-C', app, ...args], { env: gitEnv, maxBuffer: 16 * 1024 * 1024 })
 const showAt = (app, commit, path) => git(app, ['show', `${commit}:${path}`])
+const closureAt = (app, commit) => runtimeImportClosure(vendorEntries(), path => showAt(app, commit, path).toString())
 
 if (!options.app) {
   const drift = vendoredDrift(manifest)
@@ -47,6 +59,10 @@ if (!options.app) {
 const app = resolve(options.app)
 if (!options.commit) {
   const problems = vendoredDrift(manifest)
+  const listed = new Set(manifest.files.map(file => file.path))
+  const closure = new Set(closureAt(app, manifest.commit))
+  for (const path of closure.difference(listed)) problems.push(`${path}: imported at ${manifest.commit.slice(0, 12)} but not vendored`)
+  for (const path of listed.difference(closure)) problems.push(`${path}: vendored but no longer imported`)
   for (const file of manifest.files) {
     if (!showAt(app, manifest.commit, file.path).equals(readFileSync(resolve(VENDOR_DIR, file.path)))) {
       problems.push(`${file.path}: differs from the app at ${manifest.commit.slice(0, 12)}`)
@@ -66,14 +82,18 @@ if (!options.commit) {
 if (!/^[A-Za-z0-9][A-Za-z0-9._/~^-]{0,127}$/.test(options.commit)) die('--commit must be a revision name or hash')
 const commit = git(app, ['rev-parse', '--verify', '--end-of-options', `${options.commit}^{commit}`]).toString().trim()
 if (!/^[0-9a-f]{40}$/.test(commit)) die(`cannot resolve ${options.commit}`)
-const files = manifest.files.map(file => {
-  const bytes = showAt(app, commit, file.path)
-  const target = resolve(VENDOR_DIR, file.path)
+const appVersion = JSON.parse(showAt(app, commit, 'package.json').toString()).version
+const closure = closureAt(app, commit)
+const kept = new Set(closure)
+for (const file of manifest.files) if (!kept.has(file.path)) rmSync(resolve(VENDOR_DIR, file.path))
+const files = closure.map(path => {
+  const bytes = showAt(app, commit, path)
+  const target = resolve(VENDOR_DIR, path)
   mkdirSync(dirname(target), { recursive: true })
   writeFileSync(target, bytes)
-  return { path: file.path, sha256: sha256Hex(bytes) }
+  return { path, sha256: sha256Hex(bytes) }
 })
-writeFileSync(VENDOR_FILE, `${JSON.stringify({ ...manifest, commit, files }, null, 2)}\n`)
+writeFileSync(VENDOR_FILE, `${JSON.stringify({ repository: manifest.repository, licence: manifest.licence, commit, appVersion, files }, null, 2)}\n`)
 // A new runtime import in the app would fail here rather than in CI.
 await import(resolve(VENDOR_DIR, 'electron/plugin-manifest.ts'))
-console.log(`pinned ${files.length} files to app ${commit}`)
+console.log(`pinned ${files.length} files to app ${appVersion} (${commit})`)
