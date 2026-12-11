@@ -1,0 +1,101 @@
+name: Sync app rules
+
+# Run by hand (Actions → Sync app rules → Run workflow) when the catalog check says a
+# plugin needs newer rules. Vendors the Agent Pets validator at the given revision with
+# scripts/sync-app-rules.mjs, runs the tests and the catalog check, and pushes a branch.
+# It never opens or merges the pull request: open it from the link in the run summary,
+# so "Validate catalog" and "Check scope" run as your own pull request and you review
+# the new rules before they judge anyone's plugin.
+on:
+  workflow_dispatch:
+    inputs:
+      rev:
+        description: Agent Pets tag, branch or commit to vendor (for example v1.15.0 or main)
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-app-rules
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out catalog
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tools
+          persist-credentials: false
+
+      # Full history and tags, so the sync script can resolve any revision name itself.
+      - name: Check out Agent Pets
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Ponpon55837/agent-pets
+          path: app
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: tools/package.json
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        working-directory: tools
+        run: pnpm install --frozen-lockfile
+
+      # The script accepts only a revision name and resolves it with git; the input is
+      # passed through the environment, never pasted into the shell.
+      - name: Sync
+        id: sync
+        working-directory: tools
+        env:
+          REV: ${{ inputs.rev }}
+        run: |
+          node scripts/sync-app-rules.mjs --app ../app --commit "$REV"
+          if git diff --quiet && [ -z "$(git ls-files --others --exclude-standard)" ]; then
+            echo "Already at $REV; nothing to do." >> "$GITHUB_STEP_SUMMARY"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Test and validate
+        if: steps.sync.outputs.changed == 'true'
+        working-directory: tools
+        run: |
+          node --test tests/*.test.mjs
+          node scripts/validate-catalog.mjs --pr . --summary ../catalog-report.md
+
+      - name: Push branch
+        if: steps.sync.outputs.changed == 'true'
+        working-directory: tools
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REV: ${{ inputs.rev }}
+        run: |
+          version=$(node -p "require('./scripts/vendor/agent-pets/vendor.json').appVersion")
+          commit=$(node -p "require('./scripts/vendor/agent-pets/vendor.json').commit")
+          branch="sync/app-$version-${commit:0:7}"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -c "$branch"
+          git add scripts/vendor
+          git commit -q -m "Sync vendored app rules to Agent Pets $version" -m "Vendored at Ponpon55837/agent-pets@$commit (requested as $REV) by the Sync app rules workflow."
+          git push "https://x-access-token:$GH_TOKEN@github.com/$REPO.git" "HEAD:refs/heads/$branch"
+          {
+            echo "Pushed \`$branch\` with the rules of Agent Pets $version (\`${commit:0:12}\`)."
+            echo
+            echo "[Open the pull request](https://github.com/$REPO/compare/main...$branch?expand=1), review \`scripts/vendor/\`, and merge it."
+            echo
+            cat ../catalog-report.md
+          } >> "$GITHUB_STEP_SUMMARY"

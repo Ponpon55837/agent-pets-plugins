@@ -311,7 +311,7 @@ function validateCatalog(raw) {
       if (version.minAppVersion !== undefined && !isMinAppVersion(version.minAppVersion)) {
         error(vWhere, '`minAppVersion` must be an app version such as "1.12.0" (major.minor.patch only, at most 32 characters).')
       } else if (version.minAppVersion !== undefined && compareSemver(version.minAppVersion, RULES_APP_VERSION) > 0) {
-        error(vWhere, `\`minAppVersion\` is ${code(version.minAppVersion)}, but this check uses the rules of Agent Pets ${RULES_APP_VERSION}. A maintainer must first run \`node scripts/sync-app-rules.mjs --app <agent-pets> --commit <rev>\` at a ${code(version.minAppVersion)} or later app commit.`)
+        error(vWhere, `\`minAppVersion\` is ${code(version.minAppVersion)}, but this check uses the rules of Agent Pets ${RULES_APP_VERSION}. A maintainer must first run the "Sync app rules" workflow at a ${code(version.minAppVersion)} or later app revision.`)
       }
       if (!catalogUrl(version.url)) error(vWhere, `\`url\` must be https on ${[...ALLOWED_HOSTS].join(', ')}, without credentials or a non-443 port.`)
       if (typeof version.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(version.sha256)) error(vWhere, '`sha256` must be 64 lowercase hex characters.')
