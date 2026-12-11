@@ -181,6 +181,30 @@
           "publishedAt": "2026-11-11T06:50:32.742Z"
         }
       ]
+    },
+    {
+      "id": "local-port-manager",
+      "name": {
+        "zh-TW": "本機連接埠管理",
+        "en-US": "Local Port Manager"
+      },
+      "description": {
+        "zh-TW": "列出本機正在監聽的連接埠，在瀏覽器開啟自己的服務、結束占用連接埠的程式，有新服務或釘選的服務停止時通知。需要 Agent Pets 1.14.8 以上。",
+        "en-US": "Lists listening ports on this computer, opens your services in the browser, ends the program holding a port, and alerts you to new or stopped pinned services. Requires Agent Pets 1.14.8+."
+      },
+      "author": "benshih28",
+      "publicKeyFingerprint": "680e522028fe07b2",
+      "versions": [
+        {
+          "version": "0.3.1",
+          "apiVersion": "1",
+          "minAppVersion": "1.14.8",
+          "url": "https://raw.githubusercontent.com/Ponpon55837/agent-pets-plugins/main/packages/local-port-manager-0.3.1.agentpet-plugin",
+          "sha256": "67fbe40a05d821cf68761d2d190cc01ed56483f0a88cce5a988f6e9d5d2466fd",
+          "size": 23005,
+          "publishedAt": "2026-12-11T14:09:41.756Z"
+        }
+      ]
     }
   ]
 }
