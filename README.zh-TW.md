@@ -51,7 +51,7 @@
 
 另一項 `scope` 檢查只允許投稿者的 PR 修改 `index.json` 與 `packages/*.agentpet-plugin`；workflow、腳本與相依套件的變更一律由維護者處理。PR 一律使用基底分支的驗證器與測試；推送到本 repo 分支時則執行該分支自己的版本。
 
-本機執行（Node.js 22.18 以上）：`pnpm install` 後執行 `pnpm validate`。`pnpm test` 會執行驗證器的測試。
+本機執行（Node.js 24.24 以上或 26.15.1 以上，由 `package.json` 的 `engines` 強制）：`pnpm install` 後執行 `pnpm validate`。`pnpm test` 會執行驗證器的測試。
 
 App 的驗證器有變更時，維護者用 `node scripts/sync-app-rules.mjs --app <agent-pets checkout> --commit <commit>` 重新釘選。`node scripts/sync-app-rules.mjs --app <agent-pets checkout>` 會回報與釘選 commit 的差異；不加 `--app` 時只比對記錄的雜湊，`pnpm test` 也會做這項檢查。
 

@@ -51,7 +51,7 @@ The report is posted as a comment on the pull request. It lists the permissions 
 
 A separate `scope` check only allows contributor pull requests to change `index.json` and `packages/*.agentpet-plugin`. Changes to workflows, scripts or dependencies come from the maintainer. Pull requests always run the base branch's validator and tests; pushes to a branch of this repository run that branch's own.
 
-To run it locally (Node.js 22.18 or later): `pnpm install`, then `pnpm validate`. `pnpm test` runs the validator's tests.
+To run it locally (Node.js 24.24+ or 26.15.1+, enforced through `engines` in `package.json`): `pnpm install`, then `pnpm validate`. `pnpm test` runs the validator's tests.
 
 When the app's validator changes, the maintainer re-pins the copy with `node scripts/sync-app-rules.mjs --app <agent-pets checkout> --commit <commit>`. `node scripts/sync-app-rules.mjs --app <agent-pets checkout>` reports drift from the pinned commit; without `--app` it checks the recorded hashes, which `pnpm test` also does.
 
