@@ -9,7 +9,7 @@
 //
 // Usage: node scripts/validate-catalog.mjs --pr <dir> [--base <dir>] [--summary <file>]
 // Exits 1 when any error is found. Warnings never fail the run.
-// Needs Node 22.18 or later, which loads the vendored TypeScript by type stripping.
+// Needs a Node that satisfies engines.node in package.json; it loads the vendored TypeScript by type stripping.
 
 import { createHash, createPublicKey, verify } from 'node:crypto'
 import { appendFileSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs'
