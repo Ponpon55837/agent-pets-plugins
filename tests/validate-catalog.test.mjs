@@ -18,6 +18,18 @@ const PACKAGE_PREFIX = `https://raw.githubusercontent.com/${REPOSITORY}/main/pac
 const WORK = mkdtempSync(join(tmpdir(), 'catalog-test-'))
 after(() => rmSync(WORK, { recursive: true, force: true }))
 
+// Windows without Developer Mode refuses file symlinks (EPERM); probe instead of failing on those machines.
+const SKIP_WITHOUT_FILE_SYMLINKS = (() => {
+  const target = join(WORK, 'symlink-probe-target')
+  try {
+    writeFileSync(target, '')
+    symlinkSync(target, join(WORK, 'symlink-probe-link'))
+    return false
+  } catch {
+    return 'file symlinks need Developer Mode or elevated privileges on Windows'
+  }
+})()
+
 const WOFF2 = new Uint8Array([0x77, 0x4f, 0x46, 0x32, 0x00, 0x01, 0x00, 0x00, 0, 0, 0, 0])
 
 function lightMode(colors = {}) {
@@ -225,7 +237,7 @@ test('the report is capped at a comment-sized length', () => {
   assert.ok(result.stdout.length <= 60_000, `${result.stdout.length} characters`)
 })
 
-test('a symlinked package is rejected without being read', () => {
+test('a symlinked package is rejected without being read', { skip: SKIP_WITHOUT_FILE_SYMLINKS }, () => {
   const dir = writeCatalog('symlink-package')
   const target = join(dir, 'packages', 'theme-fixture-1.0.0.agentpet-plugin')
   const real = join(WORK, 'symlink-target.agentpet-plugin')
@@ -235,7 +247,7 @@ test('a symlinked package is rejected without being read', () => {
   assertRejected(runValidator(['--pr', dir]), /is not a regular file \(symlinks are not allowed\)/)
 })
 
-test('a symlinked index.json is rejected', () => {
+test('a symlinked index.json is rejected', { skip: SKIP_WITHOUT_FILE_SYMLINKS }, () => {
   const dir = writeCatalog('symlink-index')
   const real = join(WORK, 'symlink-index.json')
   writeFileSync(real, readFileSync(join(dir, 'index.json')))
