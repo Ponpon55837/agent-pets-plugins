@@ -18,9 +18,9 @@
           "version": "0.5.0",
           "apiVersion": "1",
           "url": "https://raw.githubusercontent.com/Ponpon55837/agent-pets-plugins/main/packages/update-radar-0.5.0.agentpet-plugin",
-          "sha256": "4d4b4c1bf0fd89facfaa04c57931b6990db0522a609fd0e04eaffcf76b77983f",
-          "size": 71101,
-          "publishedAt": "2026-12-22T09:21:47.172Z"
+          "sha256": "54e0c8dd372c3f27ef1f765872f1423464774c09a720b453aca0a12026abc430",
+          "size": 72125,
+          "publishedAt": "2026-12-22T15:11:47.575Z"
         },
         {
           "version": "0.4.4",
