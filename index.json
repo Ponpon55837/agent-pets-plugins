@@ -9,7 +9,7 @@
       },
       "description": {
         "zh-TW": "追蹤 OpenAI、Claude（Platform、Claude Code）與 Gemini（API、CLI）官方更新和 Codex 用量重設，新項目送進寵物通知中心；可在插件設定選擇顯示哪些 AI。需要 Agent Pets 1.4.0 以上。",
-        "en-US": "Tracks official OpenAI, Claude (Platform, Claude Code) and Gemini (API, CLI) updates and Codex usage resets, and sends new items to the pet notification center. Requires Agent Pets 1.4.0+."
+        "en-US": "Tracks official OpenAI, Claude (Platform, Claude Code), Gemini (API, CLI) updates and Codex resets, with pet notifications. Choose which AIs to show in plugin settings. Requires Agent Pets 1.4.0+."
       },
       "author": "benshih28",
       "publicKeyFingerprint": "ffb643e57400dee3",
@@ -18,9 +18,9 @@
           "version": "0.5.0",
           "apiVersion": "1",
           "url": "https://raw.githubusercontent.com/Ponpon55837/agent-pets-plugins/main/packages/update-radar-0.5.0.agentpet-plugin",
-          "sha256": "63053625d504c37f9ebad57f66e338d54cda146622606c0ab4b9166ef0f607fa",
-          "size": 74952,
-          "publishedAt": "2026-12-22T16:27:39.207Z"
+          "sha256": "fd788baef12e4d69ac59a9cc8cba193560c750f490ee32e25f45fdfd945f4170",
+          "size": 74955,
+          "publishedAt": "2026-12-23T02:17:15.872Z"
         },
         {
           "version": "0.4.4",
