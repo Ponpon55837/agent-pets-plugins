@@ -1,5 +1,5 @@
 import { GENERIC_HTTP_CAPABILITIES, type AgentCapabilities } from './capabilities.ts'
-import type { AgentFamilyKey, AgentSource, AgentStatusEvent } from './agent'
+import type { AgentAdapterId, AgentFamilyKey, AgentSource, AgentStatusEvent } from './agent.ts'
 import { AGENT_FAMILY_REGISTRY, FAMILY_SOURCES, SOURCE_LABELS } from './agent.ts'
 import { LOCAL_WIRE_PATHS } from './local-wire.ts'
 
@@ -28,7 +28,7 @@ const CLAUDE_CAPABILITIES = freezeCapabilities({
 })
 
 interface AgentAdapterRegistryEntry {
-  id: string
+  id: AgentAdapterId
   displayName: string
   family: AgentFamilyKey | null
   sources: ReadonlyArray<AgentSource>
@@ -62,10 +62,7 @@ export const AGENT_ADAPTER_REGISTRY = Object.freeze([
   },
 ] as const satisfies ReadonlyArray<AgentAdapterRegistryEntry>)
 
-export type AgentAdapterId = typeof AGENT_ADAPTER_REGISTRY[number]['id']
-export interface AgentAdapterDefinition extends AgentAdapterRegistryEntry {
-  id: AgentAdapterId
-}
+export type AgentAdapterDefinition = AgentAdapterRegistryEntry
 export type AdapterHealth = 'ready' | 'needs_install' | 'needs_approval' | 'degraded' | 'error'
 
 export type DiagnosticCheckStatus = 'pass' | 'warn' | 'fail'
@@ -85,7 +82,7 @@ export interface DiagnosticReport {
   checks: ReadonlyArray<AdapterDiagnosticCheck>
 }
 
-export type AgentConfigDirVariable = 'CLAUDE_CONFIG_DIR' | 'CODEX_HOME' | 'XDG_CONFIG_HOME'
+export type AgentConfigDirVariable = 'CLAUDE_CONFIG_DIR' | 'CODEX_HOME' | 'XDG_CONFIG_HOME' | 'GEMINI_CLI_HOME'
 /** 變數有設定卻沒採用的原因；只描述值的形狀，不帶值。 */
 export type AgentConfigDirIgnoredReason = 'invalid' | 'not_absolute' | 'missing'
 

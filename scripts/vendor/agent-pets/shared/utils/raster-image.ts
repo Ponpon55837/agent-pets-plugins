@@ -1,4 +1,4 @@
-// 不得有任何 import：目錄驗證器會連同 plugin-panel-themes.ts 一起 vendor 這個檔。
+// 不得有任何 import：目錄驗證器會連同 ../panel-theme/panel-themes.ts 一起 vendor 這個檔。
 
 interface RasterSignature {
   readonly type: string

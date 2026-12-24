@@ -1,14 +1,17 @@
+import { cleanPlainText } from '#shared/utils/plain-text.ts'
+import { enabledContext } from './plugin-active-context.ts'
 import type {
   PluginEventSourceState,
   PluginEventSourceStatusView,
   PluginLocalizedText,
-} from '../src/types/plugin.ts'
+} from '#shared/types/plugin.ts'
+import { KeyedLimiter } from './keyed-limiter.ts'
 import { SlidingWindowLimiter } from './sliding-window-limiter.ts'
-import { SUPPORTED_LOCALES } from '../src/types/locale.ts'
-import { isPluginId } from '../src/types/id-patterns.ts'
-import { isRecord } from './value-guards.ts'
-import { AGENT_FAMILY_KEYS, ALL_SOURCES } from '../src/types/agent.ts'
-import { AGENT_ADAPTER_REGISTRY } from '../src/types/agent-adapter.ts'
+import { SUPPORTED_LOCALES } from '#shared/types/locale.ts'
+import { isPluginId } from '#shared/types/id-patterns.ts'
+import { isRecord } from '#shared/utils/value-guards.ts'
+import { AGENT_FAMILY_KEYS, ALL_SOURCES } from '#shared/types/agent.ts'
+import { AGENT_ADAPTER_REGISTRY } from '#shared/types/agent-adapter.ts'
 
 export const PLUGIN_EVENT_SOURCE_WINDOW_MS = 60_000
 export const PLUGIN_EVENT_SOURCE_RATE_PER_PLUGIN = 30
@@ -16,7 +19,6 @@ export const PLUGIN_EVENT_SOURCE_RATE_GLOBAL = 120
 export const PLUGIN_EVENT_SOURCE_MAX_SESSIONS_PER_PLUGIN = 20
 export const PLUGIN_EVENT_SOURCE_MAX_SESSIONS_GLOBAL = 100
 export const PLUGIN_EVENT_SOURCE_MAX_EVENT_BYTES = 2 * 1024
-export const PLUGIN_EVENT_SOURCE_MAX_SESSION_ID_BYTES = 64
 export const PLUGIN_EVENT_SOURCE_MAX_DISPLAY_NAME_CODE_POINTS = 80
 export const PLUGIN_EVENT_SOURCE_ACTIVE_TTL_MS = 2 * 60_000
 export const PLUGIN_EVENT_SOURCE_TERMINAL_TTL_MS = 30_000
@@ -74,7 +76,7 @@ function normalizeSafeLocalizedText(value: PluginLocalizedText): PluginLocalized
   for (const language of SUPPORTED_LOCALES) {
     const raw = value?.[language]
     if (typeof raw !== 'string') return null
-    const text = raw.normalize('NFKC').replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim()
+    const text = cleanPlainText(raw)
     if (text.length === 0 || Array.from(text).length > PLUGIN_EVENT_SOURCE_MAX_DISPLAY_NAME_CODE_POINTS) return null
     normalized[language] = text
   }
@@ -101,7 +103,7 @@ export class PluginEventSourceController {
   private readonly cancel: NonNullable<PluginEventSourceControllerOptions['cancel']>
   private readonly entries = new Map<string, PluginEventSourceEntry>()
   private readonly usedSessionIds = new Map<string, number>()
-  private readonly pluginRates = new Map<string, SlidingWindowLimiter>()
+  private readonly pluginRates = new KeyedLimiter(PLUGIN_EVENT_SOURCE_WINDOW_MS, PLUGIN_EVENT_SOURCE_RATE_PER_PLUGIN)
   private readonly globalRate = new SlidingWindowLimiter(PLUGIN_EVENT_SOURCE_WINDOW_MS, PLUGIN_EVENT_SOURCE_RATE_GLOBAL)
   private sequence = 0
 
@@ -123,17 +125,16 @@ export class PluginEventSourceController {
     try { eventBytes = Buffer.byteLength(JSON.stringify(rawEvent), 'utf8') } catch { return { ok: false, error: 'invalid_request' } }
     if (eventBytes > PLUGIN_EVENT_SOURCE_MAX_EVENT_BYTES
       || typeof rawEvent.sessionId !== 'string' || !SESSION_ID.test(rawEvent.sessionId)
-      || Buffer.byteLength(rawEvent.sessionId, 'utf8') > PLUGIN_EVENT_SOURCE_MAX_SESSION_ID_BYTES
       || typeof rawEvent.state !== 'string' || !EVENT_STATES.has(rawEvent.state as PluginEventSourceState)) {
       return { ok: false, error: 'invalid_request' }
     }
 
-    const context = this.readContext(pluginId)
+    const context = enabledContext(this.getContext, pluginId)
     if (!context) return { ok: false, error: 'disabled' }
     const family = normalizePluginEventSourceFamily(context.family)
-    if (!family
-      || !normalizeSafeLocalizedText(context.pluginName)
-      || !normalizeSafeLocalizedText(context.displayName)) return { ok: false, error: 'not_permitted' }
+    const pluginName = normalizeSafeLocalizedText(context.pluginName)
+    const displayName = normalizeSafeLocalizedText(context.displayName)
+    if (!family || !pluginName || !displayName) return { ok: false, error: 'not_permitted' }
 
     const now = this.safeNow()
     if (now === null) return { ok: false, error: 'disabled' }
@@ -143,8 +144,6 @@ export class PluginEventSourceController {
     const sessionId = rawEvent.sessionId
     const state = rawEvent.state as PluginEventSourceState
     const key = createSessionKey(pluginId, family, sessionId)
-    const current = this.entries.get(key)
-    if (current && now - current.createdAt >= PLUGIN_EVENT_SOURCE_MAX_SESSION_LIFETIME_MS) this.removeEntry(key)
     const existing = this.entries.get(key)
     if (existing && TERMINAL_STATES.has(existing.state)) return { ok: false, error: 'invalid_request' }
     if (!existing && (this.usedSessionIds.get(key) ?? -1) > now) return { ok: false, error: 'invalid_request' }
@@ -163,8 +162,8 @@ export class PluginEventSourceController {
         key: ++this.sequence,
         pluginId,
         sessionId,
-        pluginName: normalizeSafeLocalizedText(context.pluginName)!,
-        displayName: normalizeSafeLocalizedText(context.displayName)!,
+        pluginName,
+        displayName,
         family,
         state,
         createdAt: now,
@@ -201,7 +200,7 @@ export class PluginEventSourceController {
       this.removeEntry(key)
       changed = true
     }
-    this.pluginRates.delete(pluginId)
+    this.pluginRates.forget(pluginId)
     this.globalRate.removeScope(pluginId)
     for (const key of this.usedSessionIds.keys()) if (key.startsWith(`${pluginId}\u0000`)) this.usedSessionIds.delete(key)
     if (changed) this.broadcast()
@@ -220,36 +219,17 @@ export class PluginEventSourceController {
     this.clearAll()
   }
 
-  private readContext(pluginId: string): PluginEventSourceContext | null {
-    try {
-      const context = this.getContext(pluginId)
-      return context?.enabled && context.pluginsEnabled ? context : null
-    } catch {
-      return null
-    }
-  }
-
   private consumeRate(pluginId: string, now: number): boolean {
-    const pluginTimes = this.pluginRates.get(pluginId)
-    if ((pluginTimes?.size ?? 0) >= PLUGIN_EVENT_SOURCE_RATE_PER_PLUGIN
+    if (this.pluginRates.size(pluginId) >= PLUGIN_EVENT_SOURCE_RATE_PER_PLUGIN
       || this.globalRate.size >= PLUGIN_EVENT_SOURCE_RATE_GLOBAL) return false
-    let limiter = pluginTimes
-    if (!limiter) {
-      limiter = new SlidingWindowLimiter(PLUGIN_EVENT_SOURCE_WINDOW_MS, PLUGIN_EVENT_SOURCE_RATE_PER_PLUGIN)
-      this.pluginRates.set(pluginId, limiter)
-    }
-    limiter.record(now)
+    this.pluginRates.record(pluginId, now)
     this.globalRate.record(now, pluginId)
     return true
   }
 
   private prune(now: number): void {
     this.globalRate.prune(now)
-    for (const [pluginId, limiter] of this.pluginRates) {
-      limiter.prune(now)
-      if (limiter.size > 0) this.pluginRates.set(pluginId, limiter)
-      else this.pluginRates.delete(pluginId)
-    }
+    this.pluginRates.prune(now)
     for (const [key, expiry] of this.usedSessionIds) if (expiry <= now) this.usedSessionIds.delete(key)
   }
 

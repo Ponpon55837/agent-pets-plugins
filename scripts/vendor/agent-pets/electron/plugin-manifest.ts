@@ -1,22 +1,28 @@
+import { readsIsolatedHostData } from '#shared/utils/plugin-host-data.ts'
+import { normalizePlainText } from '#shared/utils/plain-text.ts'
+import { isWithinBounds, PLUGIN_RESOURCE_BOUNDS } from '#shared/types/plugin-resources.ts'
 import { isIP } from 'node:net'
 import { parsePetBehaviorManifest } from './pet-behavior-manifest.ts'
 import { normalizePluginEventSourceFamily } from './plugin-event-source.ts'
-import { PanelThemeValidationError, parsePanelThemes } from './plugin-panel-themes.ts'
-import { SUPPORTED_LOCALES } from '../src/types/locale.ts'
-import { PLUGIN_CONTRIBUTION_REGISTRY } from '../src/types/plugin.ts'
-import { isPluginId, isPluginCommandId, isSemverCore } from '../src/types/id-patterns.ts'
+import { PanelThemeValidationError, parsePanelThemes } from '#shared/panel-theme/panel-themes.ts'
+import { SUPPORTED_LOCALES } from '#shared/types/locale.ts'
+import { PLUGIN_CONTRIBUTION_REGISTRY } from '#shared/types/plugin.ts'
+import { isPluginId, isPluginCommandId, isSemverCore } from '#shared/types/id-patterns.ts'
 import type {
+  PluginContributionId,
+  PluginContributions,
+  PluginContributionValueMap,
   PluginLocalizedText,
   PluginManifest,
   PluginSettingDefinition,
   PluginSettingScalar,
   PluginSettingsSchema,
-} from '../src/types/plugin.ts'
-import { isRecord } from './value-guards.ts'
+} from '#shared/types/plugin.ts'
+import { hasOnlyKeys, isRecord } from '#shared/utils/value-guards.ts'
+import { hasControlCharacter } from '#shared/utils/plain-text.ts'
 
 const SECRET_KEY_PATTERN = /^[a-zA-Z][a-zA-Z0-9_]{0,31}$/
 const PROPERTY_KEY_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/
-const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/
 const MAX_RELATIVE_PATH_LENGTH = 512
 const MAX_SETTING_ENUM_ITEMS = 50
 const MAX_SETTING_ENUM_TEXT_LENGTH = 256
@@ -53,21 +59,6 @@ class ManifestValidationError extends Error {
 
 function reject(code: PluginManifestError, diagnostic?: string): never {
   throw new ManifestValidationError(code, diagnostic)
-}
-
-function hasOnlyKeys(value: Record<string, unknown>, allowed: readonly string[]): boolean {
-  const accepted = new Set(allowed)
-  return Object.keys(value).every(key => accepted.has(key))
-}
-
-function normalizePlainText(value: unknown, maxLength: number): string | null {
-  if (typeof value !== 'string') return null
-  const text = value
-    .normalize('NFKC')
-    .replace(/[\u0000-\u001f\u007f<>]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-  return text.length > 0 && text.length <= maxLength ? text : null
 }
 
 function parseLocalizedText(value: unknown, maxLength: number): PluginLocalizedText | null {
@@ -189,7 +180,7 @@ function parseSettingsSchema(value: unknown, secrets: ReadonlySet<string>): Plug
       for (const item of raw.enum) {
         if (typeof item !== raw.type) return null
         if (typeof item === 'number' && !Number.isFinite(item)) return null
-        if (typeof item === 'string' && (item.length > MAX_SETTING_ENUM_TEXT_LENGTH || CONTROL_CHARACTERS.test(item))) return null
+        if (typeof item === 'string' && (item.length > MAX_SETTING_ENUM_TEXT_LENGTH || hasControlCharacter(item))) return null
         if (enumValues.some(existing => Object.is(existing, item))) return null
         enumValues.push(item)
       }
@@ -201,7 +192,7 @@ function parseSettingsSchema(value: unknown, secrets: ReadonlySet<string>): Plug
       if (property.format === 'secret' || typeof defaultValue !== raw.type
         || (typeof defaultValue === 'number' && !Number.isFinite(defaultValue))
         || (typeof defaultValue === 'string'
-          && (defaultValue.length > (property.maxLength ?? MAX_SETTING_ENUM_TEXT_LENGTH) || CONTROL_CHARACTERS.test(defaultValue)))
+          && (defaultValue.length > (property.maxLength ?? MAX_SETTING_ENUM_TEXT_LENGTH) || hasControlCharacter(defaultValue)))
         || (typeof defaultValue === 'number'
           && ((property.minimum !== undefined && defaultValue < property.minimum)
             || (property.maximum !== undefined && defaultValue > property.maximum)))
@@ -212,6 +203,130 @@ function parseSettingsSchema(value: unknown, secrets: ReadonlySet<string>): Plug
     properties[key] = property
   }
   return { type: 'object', properties }
+}
+
+interface ContributionParseContext {
+  secrets: ReadonlySet<string>
+  /** 依表內順序解析；`tray` 要用到排在它前面的 `commands`。 */
+  parsed: PluginContributions
+}
+
+type ContributionParsers = {
+  readonly [K in PluginContributionId]: (value: unknown, context: ContributionParseContext) => PluginContributionValueMap[K]
+}
+
+function parseFlag(value: unknown): boolean {
+  if (typeof value !== 'boolean') reject('invalid_contributions')
+  return value
+}
+
+const CONTRIBUTION_PARSERS = {
+  feed: parseFlag,
+  reaction: parseFlag,
+  settings: (value, { secrets }) => parseSettingsSchema(value, secrets) ?? reject('invalid_settings'),
+  panelView: value => parsePanelView(value),
+  commands: value => parseCommands(value),
+  tray: (value, { parsed }) => parseTray(value, parsed.commands ?? []),
+  badge: parseFlag,
+  skins: value => parseSkins(value),
+  eventSource: value => parseEventSource(value),
+  panelThemes: (value) => {
+    try {
+      return parsePanelThemes(value).contributions
+    } catch (error) {
+      return reject('invalid_panel_theme', error instanceof PanelThemeValidationError ? error.diagnostic : undefined)
+    }
+  },
+} satisfies ContributionParsers
+
+function parseContributions(value: unknown, secrets: ReadonlySet<string>): PluginContributions {
+  if (!isRecord(value) || !hasOnlyKeys(value, Object.keys(PLUGIN_CONTRIBUTION_REGISTRY))) reject('invalid_contributions')
+  const parsed: PluginContributions = {}
+  for (const [id, parse] of Object.entries(CONTRIBUTION_PARSERS as ContributionParsers)) {
+    const contribution = value[id]
+    if (contribution !== undefined) Object.assign(parsed, { [id]: parse(contribution, { secrets, parsed }) })
+  }
+  return parsed
+}
+
+function parsePanelView(value: unknown): PluginContributionValueMap['panelView'] {
+  if (!isRecord(value) || !hasOnlyKeys(value, ['entry', 'title', 'preferredSize'])) reject('invalid_contributions')
+  const entry = normalizeRelativePath(value.entry, ['.html'])
+  const title = parseLocalizedText(value.title, 48)
+  if (!entry || !title) reject('invalid_path')
+  let preferredSize: { width: number; height: number } | undefined
+  if (value.preferredSize !== undefined) {
+    const size = value.preferredSize
+    if (!isRecord(size) || !hasOnlyKeys(size, ['width', 'height'])
+      || typeof size.width !== 'number' || !Number.isSafeInteger(size.width)
+      || typeof size.height !== 'number' || !Number.isSafeInteger(size.height)) reject('invalid_contributions')
+    preferredSize = {
+      width: Math.max(320, Math.min(960, size.width as number)),
+      height: Math.max(240, Math.min(800, size.height as number)),
+    }
+  }
+  return { entry, title, ...(preferredSize ? { preferredSize } : {}) }
+}
+
+function parseCommands(value: unknown): PluginContributionValueMap['commands'] {
+  if (!Array.isArray(value) || value.length > 10) reject('invalid_contributions')
+  const commands: PluginContributionValueMap['commands'] = []
+  const ids = new Set<string>()
+  for (const command of value) {
+    if (!isRecord(command) || !hasOnlyKeys(command, ['id', 'title'])
+      || !isPluginCommandId(command.id) || ids.has(command.id)) {
+      reject('invalid_contributions')
+    }
+    const title = parseLocalizedText(command.title, 32)
+    if (!title) reject('invalid_contributions')
+    ids.add(command.id)
+    commands.push({ id: command.id, title })
+  }
+  return commands
+}
+
+function parseTray(value: unknown, commands: PluginContributionValueMap['commands']): PluginContributionValueMap['tray'] {
+  const commandIds = new Set(commands.map(command => command.id))
+  if (!isRecord(value) || !hasOnlyKeys(value, ['commands']) || !Array.isArray(value.commands)
+    || value.commands.length > 5 || value.commands.some(id => typeof id !== 'string' || !commandIds.has(id))
+    || new Set(value.commands).size !== value.commands.length) reject('invalid_contributions')
+  return { commands: [...value.commands] as string[] }
+}
+
+function parseSkins(value: unknown): PluginContributionValueMap['skins'] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 5) reject('invalid_contributions')
+  const skins: PluginContributionValueMap['skins'] = []
+  const ids = new Set<string>()
+  for (const skin of value) {
+    if (!isRecord(skin) || !hasOnlyKeys(skin, ['id', 'displayName', 'spritesheet', 'kind', 'behaviorManifest'])
+      || typeof skin.id !== 'string' || !/^[a-z0-9-]{1,32}$/.test(skin.id) || ids.has(skin.id)
+      || (skin.kind !== 'person' && skin.kind !== 'animal')) reject('invalid_contributions')
+    const displayName = parseLocalizedText(skin.displayName, 48)
+    const spritesheet = normalizeRelativePath(skin.spritesheet, ['.webp', '.png'])
+    if (!displayName || !spritesheet) reject('invalid_contributions')
+    let behaviorManifest
+    if (skin.behaviorManifest !== undefined) {
+      behaviorManifest = parsePetBehaviorManifest(skin.behaviorManifest)
+      if (!behaviorManifest) reject('invalid_contributions')
+    }
+    ids.add(skin.id)
+    skins.push({
+      id: skin.id,
+      displayName,
+      spritesheet,
+      kind: skin.kind as 'person' | 'animal',
+      ...(behaviorManifest ? { behaviorManifest } : {}),
+    })
+  }
+  return skins
+}
+
+function parseEventSource(value: unknown): PluginContributionValueMap['eventSource'] {
+  if (!isRecord(value) || !hasOnlyKeys(value, ['family', 'displayName'])) reject('invalid_contributions')
+  const family = normalizePluginEventSourceFamily(value.family)
+  const displayName = parseEventSourceDisplayName(value.displayName)
+  if (!family || !displayName) reject('invalid_contributions')
+  return { family, displayName }
 }
 
 function parseManifest(value: unknown): PluginManifest {
@@ -235,7 +350,7 @@ function parseManifest(value: unknown): PluginManifest {
   if (value.icon !== undefined && !icon) reject('invalid_path')
 
   if (!isRecord(value.permissions) || !hasOnlyKeys(value.permissions, [
-    'network', 'links', 'secrets', 'schedule', 'storage', 'agentStatus', 'localPorts',
+    'network', 'links', 'secrets', 'schedule', 'storage', 'agentStatus', 'usage', 'quota', 'turns', 'skills', 'localPorts',
   ])) reject('invalid_permissions')
   const permissions: PluginManifest['permissions'] = {}
   if (value.permissions.network !== undefined) {
@@ -271,11 +386,10 @@ function parseManifest(value: unknown): PluginManifest {
   if (value.permissions.schedule !== undefined) {
     const schedule = value.permissions.schedule
     if (!isRecord(schedule) || !hasOnlyKeys(schedule, ['minIntervalSec'])
-      || typeof schedule.minIntervalSec !== 'number' || !Number.isSafeInteger(schedule.minIntervalSec)
-      || schedule.minIntervalSec < 30 || schedule.minIntervalSec > 3_600) reject('invalid_permissions')
+      || !isWithinBounds(schedule.minIntervalSec, PLUGIN_RESOURCE_BOUNDS.scheduleMinIntervalSeconds)) reject('invalid_permissions')
     permissions.schedule = { minIntervalSec: schedule.minIntervalSec as number }
   }
-  for (const key of ['storage', 'agentStatus'] as const) {
+  for (const key of ['storage', 'agentStatus', 'usage', 'quota', 'turns', 'skills'] as const) {
     const permission = value.permissions[key]
     if (permission !== undefined) {
       if (typeof permission !== 'boolean') reject('invalid_permissions')
@@ -286,138 +400,26 @@ function parseManifest(value: unknown): PluginManifest {
     const localPorts = value.permissions.localPorts
     if (!isRecord(localPorts) || !hasOnlyKeys(localPorts, ['list', 'openInBrowser', 'terminate']) || localPorts.list !== true
       || (localPorts.openInBrowser !== undefined && typeof localPorts.openInBrowser !== 'boolean')
-      || (localPorts.terminate !== undefined && typeof localPorts.terminate !== 'boolean')
-      || permissions.network || permissions.links) reject('invalid_permissions')
+      || (localPorts.terminate !== undefined && typeof localPorts.terminate !== 'boolean')) reject('invalid_permissions')
     permissions.localPorts = {
       list: true,
       ...(localPorts.openInBrowser === undefined ? {} : { openInBrowser: localPorts.openInBrowser }),
       ...(localPorts.terminate === undefined ? {} : { terminate: localPorts.terminate }),
     }
   }
+  if (readsIsolatedHostData(permissions) && (permissions.network || permissions.links)) reject('invalid_permissions')
   const secretSet = new Set(permissions.secrets ?? [])
 
   if (!isRecord(value.contributes) || !hasOnlyKeys(value.contributes, Object.keys(PLUGIN_CONTRIBUTION_REGISTRY))) {
     reject('invalid_contributions')
   }
-  const contributes: PluginManifest['contributes'] = {}
-  for (const key of ['feed', 'reaction'] as const) {
-    const contribution = value.contributes[key]
-    if (contribution !== undefined) {
-      if (typeof contribution !== 'boolean') reject('invalid_contributions')
-      contributes[key] = contribution
-    }
-  }
-
-  if (value.contributes.settings !== undefined) {
-    const settings = parseSettingsSchema(value.contributes.settings, secretSet)
-    if (!settings) reject('invalid_settings')
-    contributes.settings = settings
-  }
-
-  if (value.contributes.panelView !== undefined) {
-    const panelView = value.contributes.panelView
-    if (!isRecord(panelView) || !hasOnlyKeys(panelView, ['entry', 'title', 'preferredSize'])) {
-      reject('invalid_contributions')
-    }
-    const panelEntry = normalizeRelativePath(panelView.entry, ['.html'])
-    const title = parseLocalizedText(panelView.title, 48)
-    if (!panelEntry || !title) reject('invalid_path')
-    let preferredSize: { width: number; height: number } | undefined
-    if (panelView.preferredSize !== undefined) {
-      const size = panelView.preferredSize
-      if (!isRecord(size) || !hasOnlyKeys(size, ['width', 'height'])
-        || typeof size.width !== 'number' || !Number.isSafeInteger(size.width)
-        || typeof size.height !== 'number' || !Number.isSafeInteger(size.height)) reject('invalid_contributions')
-      preferredSize = {
-        width: Math.max(320, Math.min(960, size.width as number)),
-        height: Math.max(240, Math.min(800, size.height as number)),
-      }
-    }
-    contributes.panelView = {
-      entry: panelEntry,
-      title,
-      ...(preferredSize ? { preferredSize } : {}),
-    }
-  }
-
-  if (value.contributes.commands !== undefined) {
-    const commands = value.contributes.commands
-    if (!Array.isArray(commands) || commands.length > 10) reject('invalid_contributions')
-    const parsedCommands = []
-    const ids = new Set<string>()
-    for (const command of commands) {
-      if (!isRecord(command) || !hasOnlyKeys(command, ['id', 'title'])
-        || !isPluginCommandId(command.id) || ids.has(command.id)) {
-        reject('invalid_contributions')
-      }
-      const title = parseLocalizedText(command.title, 32)
-      if (!title) reject('invalid_contributions')
-      ids.add(command.id)
-      parsedCommands.push({ id: command.id, title })
-    }
-    contributes.commands = parsedCommands
-  }
-  if (value.contributes.tray !== undefined) {
-    const tray = value.contributes.tray
-    const commandIds = new Set((contributes.commands ?? []).map(command => command.id))
-    if (!isRecord(tray) || !hasOnlyKeys(tray, ['commands']) || !Array.isArray(tray.commands)
-      || tray.commands.length > 5 || tray.commands.some(id => typeof id !== 'string' || !commandIds.has(id))
-      || new Set(tray.commands).size !== tray.commands.length) reject('invalid_contributions')
-    contributes.tray = { commands: [...tray.commands] as string[] }
-  }
-  if (value.contributes.badge !== undefined) {
-    if (typeof value.contributes.badge !== 'boolean') reject('invalid_contributions')
-    contributes.badge = value.contributes.badge
-  }
-  if (value.contributes.skins !== undefined) {
-    const skins = value.contributes.skins
-    if (!Array.isArray(skins) || skins.length === 0 || skins.length > 5) reject('invalid_contributions')
-    const parsedSkins = []
-    const ids = new Set<string>()
-    for (const skin of skins) {
-      if (!isRecord(skin) || !hasOnlyKeys(skin, ['id', 'displayName', 'spritesheet', 'kind', 'behaviorManifest'])
-        || typeof skin.id !== 'string' || !/^[a-z0-9-]{1,32}$/.test(skin.id) || ids.has(skin.id)
-        || (skin.kind !== 'person' && skin.kind !== 'animal')) reject('invalid_contributions')
-      const displayName = parseLocalizedText(skin.displayName, 48)
-      const spritesheet = normalizeRelativePath(skin.spritesheet, ['.webp', '.png'])
-      if (!displayName || !spritesheet) reject('invalid_contributions')
-      let behaviorManifest
-      if (skin.behaviorManifest !== undefined) {
-        behaviorManifest = parsePetBehaviorManifest(skin.behaviorManifest)
-        if (!behaviorManifest) reject('invalid_contributions')
-      }
-      ids.add(skin.id)
-      parsedSkins.push({
-        id: skin.id,
-        displayName,
-        spritesheet,
-        kind: skin.kind as 'person' | 'animal',
-        ...(behaviorManifest ? { behaviorManifest } : {}),
-      })
-    }
-    contributes.skins = parsedSkins
-  }
-  if (value.contributes.eventSource !== undefined) {
-    const eventSource = value.contributes.eventSource
-    if (!isRecord(eventSource) || !hasOnlyKeys(eventSource, ['family', 'displayName'])) reject('invalid_contributions')
-    const family = normalizePluginEventSourceFamily(eventSource.family)
-    const displayName = parseEventSourceDisplayName(eventSource.displayName)
-    if (!family || !displayName) reject('invalid_contributions')
-    contributes.eventSource = { family, displayName }
-  }
-  if (value.contributes.panelThemes !== undefined) {
-    try {
-      contributes.panelThemes = parsePanelThemes(value.contributes.panelThemes).contributions
-    } catch (error) {
-      reject('invalid_panel_theme', error instanceof PanelThemeValidationError ? error.diagnostic : undefined)
-    }
-  }
+  const contributes = parseContributions(value.contributes, secretSet)
   if (!entry) {
     // 無 Worker 的插件不能有權限，且每項貢獻都必須是無 Worker 類型並至少含一個項目。
     const workerlessContributionIds = new Set(Object.entries(PLUGIN_CONTRIBUTION_REGISTRY)
       .filter(([, definition]) => 'allowsWorkerlessPlugin' in definition && definition.allowsWorkerlessPlugin === true)
       .map(([id]) => id))
-    const declaredKeys = Object.keys(value.contributes)
+    const declaredKeys = Object.keys(value.contributes as object)
     const workerlessOnly = declaredKeys.length > 0
       && declaredKeys.every(key => workerlessContributionIds.has(key)
         && Array.isArray(contributes[key as 'skins' | 'panelThemes']) && (contributes[key as 'skins' | 'panelThemes']?.length ?? 0) > 0)

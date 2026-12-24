@@ -1,4 +1,4 @@
-// 不能 import Electron 或 Node：目錄驗證器會原封不動內嵌這個檔案（連同 panel-theme-color.ts 與 pet-sprite-validation.ts）。
+// 不能 import Electron 或 Node：目錄驗證器會原封不動內嵌這個檔案（連同 color.ts、../utils/pet-sprite-validation.ts 與 ../utils/raster-image.ts）。
 // 任何違規都直接拒絕，不做任何夾限。
 
 import {
@@ -14,9 +14,9 @@ import {
   relativeLuminance,
   withAlpha,
   type PanelThemeRgba,
-} from './panel-theme-color.ts'
-import { readImageAnimated, readImageOrientation, readImageSize } from './pet-sprite-validation.ts'
-import { rasterImageTypeIn, type RasterImageType } from './raster-image.ts'
+} from './color.ts'
+import { readImageAnimated, readImageOrientation, readImageSize } from '../utils/pet-sprite-validation.ts'
+import { rasterImageTypeIn, type RasterImageType } from '../utils/raster-image.ts'
 import type {
   PluginLocalizedText,
   PluginPanelThemeBackground,
@@ -27,8 +27,8 @@ import type {
   PluginPanelThemeFontFace,
   PluginPanelThemeModeDefinition,
   PluginPanelThemePosition,
-} from '../src/types/plugin.ts'
-import type { AppLocale } from '../src/types/locale.ts'
+} from '../types/plugin.ts'
+import type { AppLocale } from '../types/locale.ts'
 import type {
   PanelThemeBackgroundState,
   PanelThemeCatalogEntry,
@@ -42,7 +42,7 @@ import type {
   PanelThemeStoreData,
   PanelThemeUnavailableReason,
   PetStatusProperty,
-} from '../src/types/panel-theme.ts'
+} from '../types/panel-theme.ts'
 
 export const PANEL_THEME_MAX_THEMES = 8
 export const PANEL_THEME_MAX_FACES_PER_THEME = 4
@@ -59,6 +59,8 @@ export const PANEL_THEME_USER_IMAGE_MAX_SIDE = 8192
 export const PANEL_THEME_USER_IMAGE_MAX_PIXELS = 16_777_216
 export const PANEL_THEME_OVERLAY_FLOOR = 0.5
 export const PANEL_THEME_OVERLAY_CEILING = 0.95
+export const PANEL_THEME_FONT_SCALE_MIN = 0.92
+export const PANEL_THEME_FONT_SCALE_MAX = 1.15
 export const PANEL_THEME_DIAGNOSTIC_MAX_LENGTH = 200
 
 type TokenKind = 'required' | 'derived' | 'builtin'
@@ -208,7 +210,7 @@ export function normalizePanelThemePlainText(value: unknown, maxLength: number):
   return text.length > 0 && text.length <= maxLength ? text : null
 }
 
-// 這個模組要能被目錄驗證器 vendor，只能 import 同層模組的值，所以不取 SUPPORTED_LOCALES；
+// 這個模組要能被目錄驗證器 vendor，只能 import 檔頭列出的那幾個模組的值，所以不取 SUPPORTED_LOCALES；
 // `satisfies Record<AppLocale, true>` 讓新增語系時這裡一定跟著改。
 const LOCALIZED_KEYS: readonly string[] = Object.keys({ 'zh-TW': true, 'en-US': true } satisfies Record<AppLocale, true>)
 
@@ -369,7 +371,7 @@ function parseTypography(value: unknown, fontIds: ReadonlySet<string>, path: str
   const heading = parseFamilyList(value.heading, fontIds, `${path}.heading`)
   let scale = 1
   if (value.scale !== undefined) {
-    scale = numberIn(value.scale, 0.92, 1.15, `${path}.scale`)
+    scale = numberIn(value.scale, PANEL_THEME_FONT_SCALE_MIN, PANEL_THEME_FONT_SCALE_MAX, `${path}.scale`)
     if (!hasAtMostTwoDecimals(scale)) fail(`${path}.scale`, 'must have at most 2 decimals')
   }
   return {
@@ -1321,7 +1323,8 @@ export function checkPanelThemeUserImage(bytes: Uint8Array): PanelThemeImageChec
 
 export interface PanelThemeSourcePlugin {
   pluginId: string
-  version: string
+  /** 每次安裝都不同；圖片與字型的網址因此不會沿用上一次安裝的快取。 */
+  revision: string
   pluginName: PluginLocalizedText
   available: boolean
   unavailableReason?: Exclude<PanelThemeUnavailableReason, 'theme_removed'>
@@ -1329,8 +1332,8 @@ export interface PanelThemeSourcePlugin {
 }
 
 export interface PanelThemeAssetResolver {
-  packagedUrl(kind: 'image' | 'font', pluginId: string, version: string, relativePath: string): string
-  fontAlias(pluginId: string, version: string, themeId: string, fontId: string): string
+  packagedUrl(kind: 'image' | 'font', pluginId: string, revision: string, relativePath: string): string
+  fontAlias(pluginId: string, revision: string, themeId: string, fontId: string): string
   userImageUrl(pluginId: string, file: string): string | null
 }
 
@@ -1391,7 +1394,7 @@ function backgroundState(background: ResolvedPanelThemeBackground, imageUrl: (sr
 }
 
 function catalogEntry(source: PanelThemeSourcePlugin, theme: ResolvedPanelTheme, store: PanelThemeStoreData, resolver: PanelThemeAssetResolver): PanelThemeCatalogEntry {
-  const alias = (fontId: string) => resolver.fontAlias(source.pluginId, source.version, theme.id, fontId)
+  const alias = (fontId: string) => resolver.fontAlias(source.pluginId, source.revision, theme.id, fontId)
   const modes: PanelThemeCatalogEntry['modes'] = {}
   for (const mode of MODES) {
     const resolved = theme.modes[mode]
@@ -1399,7 +1402,7 @@ function catalogEntry(source: PanelThemeSourcePlugin, theme: ResolvedPanelTheme,
     const state: PanelThemeModeState = {
       properties: colorProperties(resolved.colors),
       ...(resolved.petStatus ? { petStatus: petStatusProperties(resolved.petStatus) } : {}),
-      background: backgroundState(resolved.background, src => resolver.packagedUrl('image', source.pluginId, source.version, src)),
+      background: backgroundState(resolved.background, src => resolver.packagedUrl('image', source.pluginId, source.revision, src)),
     }
     if (resolved.userImage) {
       const stored = store.userImages[source.pluginId]?.[theme.id]?.[mode]
@@ -1433,7 +1436,7 @@ function catalogEntry(source: PanelThemeSourcePlugin, theme: ResolvedPanelTheme,
       properties: panelThemeSharedProperties(theme, alias),
       fonts: theme.fonts.map(face => ({
         alias: alias(face.id),
-        url: resolver.packagedUrl('font', source.pluginId, source.version, face.src),
+        url: resolver.packagedUrl('font', source.pluginId, source.revision, face.src),
         weight: face.weight,
         style: face.style,
       })),
