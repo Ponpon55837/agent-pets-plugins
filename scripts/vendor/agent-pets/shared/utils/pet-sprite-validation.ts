@@ -1,4 +1,4 @@
-import type { PetImportAtlas, PetImportWarning } from '../src/types/pet-import.ts'
+import type { PetImportAtlas, PetImportWarning } from '../types/pet-import.ts'
 import {
   PET_ATLAS_COLUMNS,
   PET_ATLAS_MAX_COLUMNS,
@@ -10,7 +10,7 @@ import {
   PET_CELL_HEIGHT,
   PET_CELL_WIDTH,
   petAtlasGridFromSize,
-} from '../src/types/pet-atlas.ts'
+} from '../types/pet-atlas.ts'
 import { rasterImageTypeIn, sniffRasterImageType, type RasterImageType } from './raster-image.ts'
 
 // 格式一律由 raster-image.ts 的完整 signature 判定，各讀取函式不再自己比對前幾個位元組。

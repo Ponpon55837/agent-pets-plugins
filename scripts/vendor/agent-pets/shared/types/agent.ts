@@ -1,6 +1,5 @@
-import type { PermissionNotice } from './capabilities'
-import type { AgentAdapterId } from './agent-adapter'
-import type { AgentHost } from './host-app'
+import type { PermissionNotice } from './capabilities.ts'
+import type { AgentHost } from './host-app.ts'
 import { deepFreeze } from './freeze.ts'
 
 export type AgentSource =
@@ -40,11 +39,15 @@ export interface AgentStatusEvent {
   timestamp: number
   eventId?: string
   sourceEventId?: string
+  /** agent 給這一回合的識別碼；同一個值就是同一回合，執行中補送的提示也沿用它。 */
+  turnId?: string
   toolName?: string
   tokenUsage?: AgentTokenUsage
   permissionNotice?: PermissionNotice
   /** 只允許白名單 id。 */
   host?: AgentHost
+  /** 子代理送的事件；它可能用主代理的 session id，也可能晚於主回合結束。 */
+  subagent?: true
 }
 
 export interface AgentSession {
@@ -121,6 +124,26 @@ export function isAgentState(value: unknown): value is AgentState {
   return typeof value === 'string' && AGENT_STATE_SET.has(value)
 }
 
+// 狀態的分類一律由上面的表推導，不另外列清單。參數收寬鬆的字串：呼叫端常拿到尚未驗證的值。
+function statesWhere(matches: (policy: AgentStatePolicy) => boolean): ReadonlySet<string> {
+  return new Set(AGENT_STATES.filter(state => matches(AGENT_STATE_POLICY[state])))
+}
+
+const LIVE_STATES = statesWhere(policy => policy.historyOutcome === 'open')
+const ATTENTION_STATES = statesWhere(policy => policy.petFocus === 'attention')
+const NOTIFIABLE_STATES = statesWhere(policy => policy.notification !== null)
+
+/** 工作還沒結束：正在做或在等人。 */
+export const isLiveState = (state: string): boolean => LIVE_STATES.has(state)
+/** 需要人注意：在等人，或出錯。 */
+export const isAttentionState = (state: string): boolean => ATTENTION_STATES.has(state)
+/** 會發通知：在等人，或有結果。 */
+export const isNotifiableState = (state: string): boolean => NOTIFIABLE_STATES.has(state)
+/** 在等人回覆。 */
+export const isWaitingState = (state: string): boolean => LIVE_STATES.has(state) && ATTENTION_STATES.has(state)
+/** agent 自己在做事；活躍時間只算這種狀態。 */
+export const isRunningState = (state: string): boolean => LIVE_STATES.has(state) && !ATTENTION_STATES.has(state)
+
 export type NotifiableAgentState = {
   [K in AgentState]: (typeof AGENT_STATE_POLICY)[K]['notification'] extends null ? never : K
 }[AgentState]
@@ -136,7 +159,7 @@ export type AgentFamilyKey = 'codex' | 'claude' | 'opencode'
 
 export interface AgentFamilyDefinition {
   readonly label: string
-  readonly adapterId: AgentAdapterId
+  readonly adapterId: string
   readonly quotaProvider: boolean
   /** 歷史資料庫的 session 摘要用它組 key，值不能改。 */
   readonly localUsageSource: AgentSource | null
@@ -148,6 +171,8 @@ export const AGENT_FAMILY_REGISTRY = deepFreeze({
   claude: { label: 'Claude', adapterId: 'claude-code', quotaProvider: true, localUsageSource: 'claude' },
   opencode: { label: 'OpenCode', adapterId: 'opencode', quotaProvider: false, localUsageSource: null },
 } as const satisfies Record<AgentFamilyKey, AgentFamilyDefinition>)
+
+export type AgentAdapterId = typeof AGENT_FAMILY_REGISTRY[AgentFamilyKey]['adapterId'] | 'generic-http'
 
 export interface AgentSourceDefinition {
   /** 產品名，刻意不翻譯。 */
@@ -253,3 +278,12 @@ export const LOCAL_USAGE_SOURCE_BY_ADAPTER: Readonly<Partial<Record<AgentAdapter
 export const LOCAL_USAGE_ADAPTER_IDS: ReadonlySet<string> = new Set(Object.keys(LOCAL_USAGE_SOURCE_BY_ADAPTER))
 /** 以事件來源判斷，因為舊事件沒有 adapterId。 */
 export const LOCAL_USAGE_SOURCES: ReadonlySet<string> = new Set(LOCAL_USAGE_FAMILIES.flatMap(family => FAMILY_SOURCES[family]))
+
+/** 設定精靈與診斷送出的測試事件；不可以進統計、通知或跳轉目標。 */
+export const INTEGRATION_TEST_EVENT = 'AgentPetsIntegrationTest'
+/** 監看器從 agent 留在本機的紀錄發現回合或程序已結束時補送的事件。 */
+export const TURN_END_EVENT = 'AgentPetsTurnEnded'
+
+export function isIntegrationTestEvent(event: { readonly originalEvent?: unknown }): boolean {
+  return event.originalEvent === INTEGRATION_TEST_EVENT
+}

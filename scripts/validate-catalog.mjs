@@ -24,8 +24,8 @@ import {
   checkPanelThemePackagedImage,
   isWoff2,
   panelThemeAssetPaths,
-} from './vendor/agent-pets/electron/plugin-panel-themes.ts'
-import { isSemverCore } from './vendor/agent-pets/src/types/id-patterns.ts'
+} from './vendor/agent-pets/shared/panel-theme/panel-themes.ts'
+import { isSemverCore } from './vendor/agent-pets/shared/types/id-patterns.ts'
 
 const REPOSITORY = process.env.GITHUB_REPOSITORY || 'Ponpon55837/agent-pets-plugins'
 const LOCAL_PACKAGE_PREFIX = `https://raw.githubusercontent.com/${REPOSITORY}/main/packages/`
