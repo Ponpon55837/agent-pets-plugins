@@ -17,12 +17,28 @@
       "sha256": "73097ba1d5c1e388060ac5839cae6ad40eca90063885a1691073287ae0ef53ce"
     },
     {
+      "path": "electron/plugin-catalog.ts",
+      "sha256": "02e9429e00383106c7c01763b6265f4a0b87acd68774e5af32220aa6cafe1055"
+    },
+    {
       "path": "electron/plugin-event-source.ts",
       "sha256": "29839df698606c36b5ae20c5ac75b2d59e06701aa798bc5c8265ecfdaf777ad8"
     },
     {
       "path": "electron/plugin-manifest.ts",
       "sha256": "419b6f3a454e89e43cbd2ca0a93c27119a8268c640bcbf0efe84544af094f271"
+    },
+    {
+      "path": "electron/plugin-net.ts",
+      "sha256": "00bc199c01a48a4541bd4c2359be3cd7bc43574cc812ecea2eba0dce0a2101de"
+    },
+    {
+      "path": "electron/plugin-signature.ts",
+      "sha256": "b8665e8e9fd488e854ac9afd8bd51914b5e25da850b108d58684441ed6c87644"
+    },
+    {
+      "path": "electron/read-clock.ts",
+      "sha256": "c524abf2d004561dd09679c760374f4eeecb586985783cd627d45992224c3570"
     },
     {
       "path": "electron/sliding-window-limiter.ts",
