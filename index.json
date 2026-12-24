@@ -239,6 +239,31 @@
           "publishedAt": "2026-12-18T03:31:32.810Z"
         }
       ]
+    },
+    {
+      "id": "skill-manager",
+      "name": {
+        "zh-TW": "AI 技能管理",
+        "en-US": "AI Skill Manager"
+      },
+      "description": {
+        "zh-TW": "瀏覽 Codex、Claude Code、Gemini CLI 與 OpenCode 的個人技能。可勾選要顯示的 AI、搜尋技能及位置，也能手動載入 SKILL.md。",
+        "en-US": "Browse personal skills for Codex, Claude Code, Gemini CLI and OpenCode. Choose which AI tools to show, search skills and locations, or load SKILL.md manually."
+      },
+      "author": "Agent Pets contributors",
+      "homepage": "https://github.com/benshih28/agent-pets/tree/feature/skill-manager/skill-manager",
+      "publicKeyFingerprint": "e6d7e5d89b4574e1",
+      "versions": [
+        {
+          "version": "0.2.0",
+          "apiVersion": "1",
+          "minAppVersion": "1.15.2",
+          "url": "https://raw.githubusercontent.com/Ponpon55837/agent-pets-plugins/main/packages/skill-manager-0.2.0.agentpet-plugin",
+          "sha256": "a2945830b847632e7ffcbefdee6ae8486f306c9f23354664dd62f381bcd01fdb",
+          "size": 17069,
+          "publishedAt": "2026-12-24T00:46:25.928Z"
+        }
+      ]
     }
   ]
 }
