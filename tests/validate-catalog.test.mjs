@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -305,6 +305,41 @@ test('a new version that adds a local-port grant lists it as a consent item', ()
   const result = runUpdate('local-ports', manifest('1.0.0', { list: true }), manifest('1.1.0', { list: true, terminate: true }), files)
   assert.equal(result.status, 0, result.report)
   assert.match(result.report, /New consent items \(the app asks again\): `localPorts:terminate`\n/)
+})
+
+test('a signature must match the package and the listed fingerprint', () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519')
+  const rawKey = publicKey.export({ type: 'spki', format: 'der' }).subarray(-32)
+  const manifest = themeManifest()
+  const signed = { 'fonts/body.woff2': WOFF2, 'plugin.json': json(manifest) }
+  const payload = Object.entries(signed).map(([path, bytes]) => `${path}\t${sha256(bytes)}\n`).join('')
+  const signature = sign(null, Buffer.from(payload), privateKey).toString('base64')
+  const files = {
+    'fonts/body.woff2': WOFF2,
+    'signature.json': json({ alg: 'ed25519', publicKey: rawKey.toString('base64'), signature }),
+  }
+  const plugin = { publicKeyFingerprint: sha256(rawKey).slice(0, 16) }
+
+  const valid = runCatalog('signed', { manifest, files, plugin })
+  assert.equal(valid.status, 0, valid.report)
+  const tampered = runCatalog('signed-tampered', { manifest: { ...manifest, author: 'Someone Else' }, files, plugin })
+  assert.equal(tampered.status, 1, tampered.report)
+  assert.match(tampered.report, /the signature is invalid/)
+  const otherKey = runCatalog('signed-other-key', { manifest, files, plugin: { publicKeyFingerprint: '0'.repeat(16) } })
+  assert.equal(otherKey.status, 1, otherKey.report)
+  assert.match(otherKey.report, /but the catalog lists `0{16}`/)
+})
+
+test('an icon must hold PNG or WebP data, whatever its extension', () => {
+  const run = (name, bytes) => runCatalog(name, {
+    manifest: { ...themeManifest(), icon: 'icon.png' },
+    files: { 'fonts/body.woff2': WOFF2, 'icon.png': new Uint8Array(bytes) },
+  })
+  const png = run('icon-png', [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  assert.equal(png.status, 0, png.report)
+  const jpeg = run('icon-jpeg', [0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0])
+  assert.equal(jpeg.status, 1, jpeg.report)
+  assert.match(jpeg.report, /`icon` `icon\.png` is not PNG or WebP/)
 })
 
 test('a long minified line is scanned in linear time', () => {

@@ -1,23 +1,34 @@
 #!/usr/bin/env node
 // Validates a pull request's catalog against the rules Agent Pets applies when it
 // reads index.json and installs a package. Mirrors electron/plugin-catalog.ts,
-// electron/archive-guard.ts, electron/plugin-signature.ts and the package checks of
-// planInstallArchive() in electron/plugin-registry.ts, but reports problems the app
-// would silently drop. plugin.json and `contributes.panelThemes` are checked by the
-// app's own modules, vendored byte for byte under scripts/vendor/agent-pets/ at the
+// electron/archive-guard.ts and the package checks of planInstallArchive() in
+// electron/plugin-registry.ts, but reports problems the app would silently drop.
+// plugin.json, `contributes.panelThemes`, signatures and consent items are checked by
+// the app's own modules, vendored byte for byte under scripts/vendor/agent-pets/ at the
 // commit pinned in its vendor.json (check drift with scripts/sync-app-rules.mjs).
 //
 // Usage: node scripts/validate-catalog.mjs --pr <dir> [--base <dir>] [--summary <file>]
 // Exits 1 when any error is found. Warnings never fail the run.
 // Needs a Node that satisfies engines.node in package.json; it loads the vendored TypeScript by type stripping.
 
-import { createHash, createPublicKey, verify } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { appendFileSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { isIP } from 'node:net'
 import { join, relative, sep } from 'node:path'
 import { unzipSync } from 'fflate'
 import { readVendorManifest } from './lib/app-rules.mjs'
+import {
+  PLUGIN_CATALOG_ALLOWED_HOSTS,
+  PLUGIN_CATALOG_MAX_BYTES,
+  PLUGIN_CATALOG_MAX_PACKAGE_BYTES,
+  PLUGIN_CATALOG_MAX_PLUGINS,
+  PLUGIN_CATALOG_MAX_VERSIONS,
+  comparePluginSemver,
+  isPluginCatalogUrl,
+} from './vendor/agent-pets/electron/plugin-catalog.ts'
 import { parsePluginManifest } from './vendor/agent-pets/electron/plugin-manifest.ts'
+import { PLUGIN_NET_MAX_REDIRECTS } from './vendor/agent-pets/electron/plugin-net.ts'
+import { verifyPluginSignature } from './vendor/agent-pets/electron/plugin-signature.ts'
 import {
   PANEL_THEME_FONT_MAX_BYTES,
   PANEL_THEME_IMAGE_MAX_BYTES,
@@ -25,18 +36,17 @@ import {
   isWoff2,
   panelThemeAssetPaths,
 } from './vendor/agent-pets/shared/panel-theme/panel-themes.ts'
-import { isSemverCore } from './vendor/agent-pets/shared/types/id-patterns.ts'
+import { isKeyFingerprint, isPluginId, isSemverCore } from './vendor/agent-pets/shared/types/id-patterns.ts'
+import { hasControlCharacter } from './vendor/agent-pets/shared/utils/plain-text.ts'
 import { grantedPermissionUnits } from './vendor/agent-pets/shared/utils/plugin-permission-units.ts'
+import { rasterImageTypeIn } from './vendor/agent-pets/shared/utils/raster-image.ts'
+import { isRecord } from './vendor/agent-pets/shared/utils/value-guards.ts'
 
 const REPOSITORY = process.env.GITHUB_REPOSITORY || 'Ponpon55837/agent-pets-plugins'
 const LOCAL_PACKAGE_PREFIX = `https://raw.githubusercontent.com/${REPOSITORY}/main/packages/`
 
-const CATALOG_MAX_BYTES = 1024 * 1024
-const CATALOG_MAX_PLUGINS = 500
-const CATALOG_MAX_VERSIONS = 20
 const MIB = 1024 * 1024
 // An asset package (skins or panel-theme images/fonts) may use the full 25 MiB; others 5 MiB.
-const PACKAGE_MAX_BYTES = 25 * MIB
 const CODE_PACKAGE_MAX_BYTES = 5 * MIB
 const ARCHIVE_MAX_FILES = 64
 const ARCHIVE_MAX_FILE_BYTES = 20 * MIB
@@ -44,27 +54,17 @@ const ARCHIVE_MAX_TOTAL_BYTES = 25 * MIB
 const SKIN_IMAGE_MAX_BYTES = 20 * MIB
 const OTHER_FILE_MAX_BYTES = 5 * MIB
 const MANIFEST_MAX_BYTES = 256 * 1024
+const PACKAGE_RASTER_TYPES = new Set(['image/png', 'image/webp'])
 const ARCHIVE_EXTENSIONS = new Set(['.js', '.json', '.png', '.webp', '.html', '.css', '.woff2'])
 // Apps before 1.12.0 reject `panelThemes`, and hide catalog versions that set `minAppVersion`.
 const PANEL_THEMES_MIN_APP_VERSION = '1.12.0'
 // Invariant: the vendored rules' app version >= every minAppVersion in the catalog. A
 // plugin built for a newer app cannot be judged by older rules.
 const RULES_APP_VERSION = readVendorManifest().appVersion
-const ALLOWED_HOSTS = new Set([
-  'raw.githubusercontent.com',
-  'github.com',
-  'objects.githubusercontent.com',
-  'release-assets.githubusercontent.com',
-])
-const MAX_REDIRECTS = 3
-const SIGNATURE_FILENAME = 'signature.json'
-const SIGNATURE_MAX_BYTES = 4 * 1024
-const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex')
 
 const ROOT_KEYS = new Set(['schemaVersion', 'plugins'])
 const PLUGIN_KEYS = new Set(['id', 'name', 'description', 'author', 'homepage', 'publicKeyFingerprint', 'versions'])
 const VERSION_KEYS = new Set(['version', 'apiVersion', 'minAppVersion', 'url', 'sha256', 'size', 'publishedAt'])
-const PLUGIN_ID = /^(?!_host$|_shared$)[a-z0-9-]{3,48}$/
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/
 const ISO_8601 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/
 const WINDOWS_DEVICE_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
@@ -132,10 +132,6 @@ function parseArgs(argv) {
   return args
 }
 
-function isRecord(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-}
-
 function unknownKeys(value, allowed) {
   return Object.keys(value).filter(key => !allowed.has(key))
 }
@@ -146,7 +142,7 @@ function sha256(bytes) {
 
 function cleanText(value, maxLength) {
   return typeof value === 'string' && value.length > 0 && value.length <= maxLength
-    && value.trim() === value && !/[\u0000-\u001f\u007f]/.test(value)
+    && value.trim() === value && !hasControlCharacter(value)
 }
 
 function isLocalizedText(value, maxLength) {
@@ -165,19 +161,6 @@ function isSafeHomepage(value) {
   }
 }
 
-function catalogUrl(value) {
-  if (typeof value !== 'string' || value.length === 0 || value.length > 8_192) return null
-  try {
-    const url = new URL(value)
-    const host = url.hostname.toLowerCase().replace(/\.$/, '')
-    if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')
-      || !host || isIP(host) !== 0 || !ALLOWED_HOSTS.has(host)) return null
-    return url
-  } catch {
-    return null
-  }
-}
-
 /** Same rule as parseCatalogVersion() in electron/plugin-catalog.ts; the app drops a version that fails it. */
 function isMinAppVersion(value) {
   return typeof value === 'string' && value.length <= 32 && isSemverCore(value)
@@ -190,29 +173,6 @@ function semverKey(value) {
   if (prerelease?.some(part => /^\d+$/.test(part) && part.length > 1 && part.startsWith('0'))) return null
   // Build metadata does not affect precedence, so 1.0.0 and 1.0.0+x collide in the app.
   return `${BigInt(match[1])}.${BigInt(match[2])}.${BigInt(match[3])}-${prerelease?.join('.') ?? ''}`
-}
-
-function compareSemver(left, right) {
-  const parse = value => {
-    const match = SEMVER.exec(value)
-    return { core: [BigInt(match[1]), BigInt(match[2]), BigInt(match[3])], pre: match[4]?.split('.') ?? null }
-  }
-  const a = parse(left)
-  const b = parse(right)
-  for (let index = 0; index < 3; index += 1) {
-    if (a.core[index] !== b.core[index]) return a.core[index] < b.core[index] ? -1 : 1
-  }
-  if (a.pre === null || b.pre === null) return a.pre === b.pre ? 0 : a.pre === null ? 1 : -1
-  for (let index = 0; index < Math.min(a.pre.length, b.pre.length); index += 1) {
-    const x = a.pre[index]
-    const y = b.pre[index]
-    const xn = /^\d+$/.test(x)
-    const yn = /^\d+$/.test(y)
-    if (xn && yn && BigInt(x) !== BigInt(y)) return BigInt(x) < BigInt(y) ? -1 : 1
-    if (xn !== yn) return xn ? -1 : 1
-    if (x !== y) return x < y ? -1 : 1
-  }
-  return Math.sign(a.pre.length - b.pre.length)
 }
 
 function listFiles(root) {
@@ -242,13 +202,13 @@ function readRegularFile(path, maxBytes) {
 }
 
 function readCatalog(root, where) {
-  const { bytes, problem } = readRegularFile(join(root, 'index.json'), CATALOG_MAX_BYTES)
+  const { bytes, problem } = readRegularFile(join(root, 'index.json'), PLUGIN_CATALOG_MAX_BYTES)
   if (problem) {
     error(where, `\`index.json\` is ${problem}.`)
     return null
   }
   if (bytes.byteLength < 1) {
-    error(where, `\`index.json\` must be between 1 byte and ${CATALOG_MAX_BYTES} bytes.`)
+    error(where, `\`index.json\` must be between 1 byte and ${PLUGIN_CATALOG_MAX_BYTES} bytes.`)
     return null
   }
   try {
@@ -274,7 +234,7 @@ function validateCatalog(raw) {
     error('index.json', '`plugins` must be an array.')
     return plugins
   }
-  if (raw.plugins.length > CATALOG_MAX_PLUGINS) error('index.json', `At most ${CATALOG_MAX_PLUGINS} plugins are allowed.`)
+  if (raw.plugins.length > PLUGIN_CATALOG_MAX_PLUGINS) error('index.json', `At most ${PLUGIN_CATALOG_MAX_PLUGINS} plugins are allowed.`)
 
   const seenIds = new Set()
   raw.plugins.forEach((plugin, index) => {
@@ -282,19 +242,18 @@ function validateCatalog(raw) {
     if (!isRecord(plugin)) return error(where, 'Must be an object.')
     const extra = unknownKeys(plugin, PLUGIN_KEYS)
     if (extra.length) error(where, `Unknown keys: ${extra.map(item => code(item)).join(', ')}.`)
-    if (typeof plugin.id !== 'string' || !PLUGIN_ID.test(plugin.id)) error(where, '`id` must match `^[a-z0-9-]{3,48}$` and not be `_host` or `_shared`.')
+    if (!isPluginId(plugin.id)) error(where, '`id` must match `^[a-z0-9-]{3,48}$`.')
     else if (seenIds.has(plugin.id)) error(where, `Duplicate plugin id ${code(plugin.id)}; the app drops every entry with this id.`)
     else seenIds.add(plugin.id)
     if (!isLocalizedText(plugin.name, 48)) error(where, '`name` needs exactly `zh-TW` and `en-US`, each 1–48 characters, trimmed, with no control characters.')
     if (!isLocalizedText(plugin.description, 200)) error(where, '`description` needs exactly `zh-TW` and `en-US`, each 1–200 characters, trimmed, with no control characters.')
     if (!cleanText(plugin.author, 64)) error(where, '`author` must be 1–64 characters, trimmed, with no control characters.')
     if (plugin.homepage !== undefined && !isSafeHomepage(plugin.homepage)) error(where, '`homepage` must be an https URL on a hostname (no IP, credentials or non-443 port).')
-    if (plugin.publicKeyFingerprint !== undefined
-      && (typeof plugin.publicKeyFingerprint !== 'string' || !/^[a-f0-9]{16}$/.test(plugin.publicKeyFingerprint))) {
+    if (plugin.publicKeyFingerprint !== undefined && !isKeyFingerprint(plugin.publicKeyFingerprint)) {
       error(where, '`publicKeyFingerprint` must be 16 lowercase hex characters.')
     }
-    if (!Array.isArray(plugin.versions) || plugin.versions.length < 1 || plugin.versions.length > CATALOG_MAX_VERSIONS) {
-      error(where, `\`versions\` must hold 1–${CATALOG_MAX_VERSIONS} entries.`)
+    if (!Array.isArray(plugin.versions) || plugin.versions.length < 1 || plugin.versions.length > PLUGIN_CATALOG_MAX_VERSIONS) {
+      error(where, `\`versions\` must hold 1–${PLUGIN_CATALOG_MAX_VERSIONS} entries.`)
       return
     }
 
@@ -311,12 +270,12 @@ function validateCatalog(raw) {
       if (typeof version.apiVersion !== 'string' || !/^(0|[1-9]\d{0,3})$/.test(version.apiVersion)) error(vWhere, '`apiVersion` must be a numeric string such as "1".')
       if (version.minAppVersion !== undefined && !isMinAppVersion(version.minAppVersion)) {
         error(vWhere, '`minAppVersion` must be an app version such as "1.12.0" (major.minor.patch only, at most 32 characters).')
-      } else if (version.minAppVersion !== undefined && compareSemver(version.minAppVersion, RULES_APP_VERSION) > 0) {
+      } else if (version.minAppVersion !== undefined && comparePluginSemver(version.minAppVersion, RULES_APP_VERSION) > 0) {
         error(vWhere, `\`minAppVersion\` is ${code(version.minAppVersion)}, but this check uses the rules of Agent Pets ${RULES_APP_VERSION}. A maintainer must first run the "Sync app rules" workflow at a ${code(version.minAppVersion)} or later app revision.`)
       }
-      if (!catalogUrl(version.url)) error(vWhere, `\`url\` must be https on ${[...ALLOWED_HOSTS].join(', ')}, without credentials or a non-443 port.`)
+      if (!isPluginCatalogUrl(version.url)) error(vWhere, `\`url\` must be https on ${PLUGIN_CATALOG_ALLOWED_HOSTS.join(', ')}, without credentials or a non-443 port.`)
       if (typeof version.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(version.sha256)) error(vWhere, '`sha256` must be 64 lowercase hex characters.')
-      if (!Number.isSafeInteger(version.size) || version.size < 1 || version.size > PACKAGE_MAX_BYTES) error(vWhere, `\`size\` must be an integer from 1 to ${PACKAGE_MAX_BYTES}.`)
+      if (!Number.isSafeInteger(version.size) || version.size < 1 || version.size > PLUGIN_CATALOG_MAX_PACKAGE_BYTES) error(vWhere, `\`size\` must be an integer from 1 to ${PLUGIN_CATALOG_MAX_PACKAGE_BYTES}.`)
       if (typeof version.publishedAt !== 'string' || !ISO_8601.test(version.publishedAt) || !Number.isFinite(Date.parse(version.publishedAt))) {
         error(vWhere, '`publishedAt` must be an ISO 8601 date-time such as 2026-01-01T00:00:00.000Z.')
       }
@@ -330,8 +289,8 @@ function validateCatalog(raw) {
 
 async function download(url) {
   let current = url
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-    if (!catalogUrl(current)) throw new Error(`redirected to a URL outside the allowlist (${code(current)})`)
+  for (let hop = 0; hop <= PLUGIN_NET_MAX_REDIRECTS; hop += 1) {
+    if (!isPluginCatalogUrl(current)) throw new Error(`redirected to a URL outside the allowlist (${code(current)})`)
     const response = await fetch(current, { redirect: 'manual', signal: AbortSignal.timeout(60_000) })
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       await response.body?.cancel()
@@ -341,7 +300,7 @@ async function download(url) {
       continue
     }
     const declared = Number(response.headers.get('content-length'))
-    if (!response.ok || (Number.isFinite(declared) && declared > PACKAGE_MAX_BYTES)) {
+    if (!response.ok || (Number.isFinite(declared) && declared > PLUGIN_CATALOG_MAX_PACKAGE_BYTES)) {
       await response.body?.cancel()
       throw new Error(response.ok ? 'larger than 25 MiB' : `HTTP ${response.status}`)
     }
@@ -349,12 +308,12 @@ async function download(url) {
     let total = 0
     for await (const chunk of response.body) {
       total += chunk.byteLength
-      if (total > PACKAGE_MAX_BYTES) throw new Error('larger than 25 MiB')
+      if (total > PLUGIN_CATALOG_MAX_PACKAGE_BYTES) throw new Error('larger than 25 MiB')
       chunks.push(chunk)
     }
     return new Uint8Array(Buffer.concat(chunks))
   }
-  throw new Error(`more than ${MAX_REDIRECTS} redirects`)
+  throw new Error(`more than ${PLUGIN_NET_MAX_REDIRECTS} redirects`)
 }
 
 /** `packages/<name>` for a catalog URL that points into this repository's main branch, '' for a bad name, else null. */
@@ -372,7 +331,7 @@ async function loadPackage(root, version) {
   if (!local) throw new Error('local package name must be a single `*.agentpet-plugin` file in packages/')
   const directory = lstatSync(join(root, 'packages'), { throwIfNoEntry: false })
   if (!directory?.isDirectory()) throw new Error('`packages/` is missing or is not a regular directory')
-  const { bytes, problem } = readRegularFile(join(root, local), PACKAGE_MAX_BYTES)
+  const { bytes, problem } = readRegularFile(join(root, local), PLUGIN_CATALOG_MAX_PACKAGE_BYTES)
   if (problem === 'missing') throw new Error(`${code(local)} is not in this pull request`)
   if (problem) throw new Error(`${code(local)} is ${problem}`)
   return new Uint8Array(bytes)
@@ -442,38 +401,6 @@ function extractArchive(bytes) {
   return files
 }
 
-function decodeBase64(value, expectedBytes) {
-  if (typeof value !== 'string' || value.length > 128
-    || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) return null
-  const decoded = Buffer.from(value, 'base64')
-  return decoded.byteLength === expectedBytes && decoded.toString('base64') === value ? decoded : null
-}
-
-/** Equivalent of verifyPluginSignature() in electron/plugin-signature.ts. */
-function verifySignature(files) {
-  const signatureBytes = files.get(SIGNATURE_FILENAME)
-  if (signatureBytes === undefined) return { status: 'unsigned' }
-  if (signatureBytes.byteLength > SIGNATURE_MAX_BYTES) return { status: 'invalid' }
-  let raw
-  try { raw = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(signatureBytes)) } catch { return { status: 'invalid' } }
-  if (!isRecord(raw) || Object.keys(raw).length !== 3 || unknownKeys(raw, new Set(['alg', 'publicKey', 'signature'])).length
-    || raw.alg !== 'ed25519') return { status: 'invalid' }
-  const publicKey = decodeBase64(raw.publicKey, 32)
-  const signature = decodeBase64(raw.signature, 64)
-  if (!publicKey || !signature || files.size > 64) return { status: 'invalid' }
-  const lines = [...files.keys()]
-    .filter(path => path !== SIGNATURE_FILENAME)
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(path => `${path}\t${sha256(files.get(path))}\n`)
-  const fingerprint = sha256(publicKey).slice(0, 16)
-  try {
-    const key = createPublicKey({ key: Buffer.concat([ED25519_SPKI_PREFIX, publicKey]), format: 'der', type: 'spki' })
-    return verify(null, Buffer.from(lines.join(''), 'utf8'), key, signature) ? { status: 'valid', fingerprint } : { status: 'invalid' }
-  } catch {
-    return { status: 'invalid' }
-  }
-}
-
 /** plugin.json as the app reads it: at most 256 KiB of UTF-8 JSON. */
 function readManifest(files) {
   const bytes = files.get('plugin.json')
@@ -491,14 +418,6 @@ function parseManifest(raw) {
   const parsed = parsePluginManifest(raw)
   if (parsed.ok) return parsed.manifest
   return new Error(`Agent Pets rejects \`plugin.json\` with ${code(parsed.error)}${parsed.diagnostic ? `: ${code(parsed.diagnostic, 200)}` : ''}`)
-}
-
-function hasRasterSignature(bytes) {
-  const png = bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
-    && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a
-  const webp = bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
-    && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
-  return png || webp
 }
 
 const IMAGE_PROBLEMS = {
@@ -519,7 +438,7 @@ function packageProblems(files, manifest, archiveBytes) {
   const assetPackage = skinPaths.size > 0 || themeAssets.images.size > 0 || themeAssets.fonts.size > 0
   let totalBytes = 0
   for (const bytes of files.values()) totalBytes += bytes.byteLength
-  if (totalBytes > (assetPackage ? PACKAGE_MAX_BYTES : CODE_PACKAGE_MAX_BYTES) || (archiveBytes > CODE_PACKAGE_MAX_BYTES && !assetPackage)) {
+  if (totalBytes > (assetPackage ? PLUGIN_CATALOG_MAX_PACKAGE_BYTES : CODE_PACKAGE_MAX_BYTES) || (archiveBytes > CODE_PACKAGE_MAX_BYTES && !assetPackage)) {
     problems.push(assetPackage
       ? 'The package is larger than 25 MiB uncompressed.'
       : 'Without skins or panel-theme images/fonts, the package (archive and uncompressed) must stay within 5 MiB.')
@@ -549,12 +468,12 @@ function packageProblems(files, manifest, archiveBytes) {
   for (const skin of contributes.skins ?? []) {
     const spritesheet = files.get(skin.spritesheet)
     if (!spritesheet) problems.push(`Skin spritesheet ${code(skin.spritesheet)} is not in the package.`)
-    else if (!hasRasterSignature(spritesheet)) problems.push(`Skin spritesheet ${code(skin.spritesheet)} is not PNG or WebP.`)
+    else if (!rasterImageTypeIn(spritesheet, PACKAGE_RASTER_TYPES)) problems.push(`Skin spritesheet ${code(skin.spritesheet)} is not PNG or WebP.`)
   }
   if (manifest.icon) {
     const icon = files.get(manifest.icon)
     if (!icon) problems.push(`\`icon\` ${code(manifest.icon)} is not in the package.`)
-    else if (!hasRasterSignature(icon)) problems.push(`\`icon\` ${code(manifest.icon)} is not PNG or WebP.`)
+    else if (!rasterImageTypeIn(icon, PACKAGE_RASTER_TYPES)) problems.push(`\`icon\` ${code(manifest.icon)} is not PNG or WebP.`)
   }
   const panelEntry = contributes.panelView?.entry
   if (panelEntry && !files.has(panelEntry)) problems.push(`\`contributes.panelView.entry\` ${code(panelEntry)} is not in the package.`)
@@ -659,12 +578,12 @@ async function inspectVersion(root, plugin, version) {
   if (manifest.contributes.panelThemes?.length) {
     if (version.minAppVersion === undefined) {
       error(where, `Contributes \`panelThemes\`, so the catalog entry needs \`"minAppVersion": "${PANEL_THEMES_MIN_APP_VERSION}"\` or later.`)
-    } else if (isMinAppVersion(version.minAppVersion) && compareSemver(version.minAppVersion, PANEL_THEMES_MIN_APP_VERSION) < 0) {
+    } else if (isMinAppVersion(version.minAppVersion) && comparePluginSemver(version.minAppVersion, PANEL_THEMES_MIN_APP_VERSION) < 0) {
       error(where, `Contributes \`panelThemes\`, which needs Agent Pets ${PANEL_THEMES_MIN_APP_VERSION}, but \`minAppVersion\` is ${code(version.minAppVersion)}.`)
     }
   }
 
-  const signature = verifySignature(files)
+  const signature = verifyPluginSignature(files)
   if (signature.status === 'invalid') error(where, '`signature.json` is present but the signature is invalid.')
   if (plugin.publicKeyFingerprint) {
     if (signature.status !== 'valid') error(where, `The catalog lists fingerprint ${code(plugin.publicKeyFingerprint)}, but the package is ${signature.status}.`)
@@ -802,9 +721,9 @@ async function main() {
     if (!baseIds.has(plugin.id) && !plugin.publicKeyFingerprint) {
       warn(plugin.id, 'New plugin without `publicKeyFingerprint`: the app cannot detect a swapped package or key. Ask the author to sign it.')
     }
-    const valid = plugin.versions.filter(version => isRecord(version) && semverKey(version.version) && catalogUrl(version.url)
+    const valid = plugin.versions.filter(version => isRecord(version) && semverKey(version.version) && isPluginCatalogUrl(version.url)
       && Number.isSafeInteger(version.size) && typeof version.sha256 === 'string')
-    const ordered = [...valid].sort((a, b) => compareSemver(a.version, b.version))
+    const ordered = [...valid].sort((a, b) => comparePluginSemver(a.version, b.version))
     for (const [index, version] of ordered.entries()) {
       const base = baseVersions.get(`${plugin.id}@${version.version}`)
       if (args.base && base && JSON.stringify(base) === JSON.stringify(version) && !rekeyed.has(plugin.id)) continue
