@@ -15,7 +15,7 @@ export const VENDOR_FILE = resolve(VENDOR_DIR, 'vendor.json')
 const VALIDATOR_FILE = resolve(VENDOR_DIR, '../../validate-catalog.mjs')
 
 // A fixed shape, so an edited vendor.json cannot point a sync outside these app folders.
-const VENDOR_PATH = /^(?:electron|shared|src\/types)\/(?:[a-z0-9-]+\/)*[a-z0-9-]+\.ts$/
+const VENDOR_PATH = /^(?:electron|shared)\/(?:[a-z0-9-]+\/)*[a-z0-9-]+\.ts$/
 const SEMVER_CORE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 // The app's own alias for shared/; package.json `imports` resolves it to the vendored copy.
 const SHARED_ALIAS = '#shared/'
@@ -58,7 +58,7 @@ export function vendorEntries() {
  * Every file reachable from `entries` through runtime relative and `#shared/` imports, sorted.
  * Breadth-first search over the import graph: each file is read and scanned once,
  * so the cost is O(V + E) for V files and E import edges. `read(path)` returns a
- * file's source text; an import that leaves electron/, shared/ or src/types/ throws.
+ * file's source text; an import that leaves electron/ or shared/ throws.
  */
 export function runtimeImportClosure(entries, read) {
   const seen = new Set(entries)
@@ -70,7 +70,7 @@ export function runtimeImportClosure(entries, read) {
       const path = specifier.startsWith(SHARED_ALIAS)
         ? posix.join('shared', specifier.slice(SHARED_ALIAS.length))
         : posix.join(posix.dirname(from), specifier)
-      if (!VENDOR_PATH.test(path)) throw new Error(`${from} imports ${specifier}, outside electron/, shared/ and src/types/`)
+      if (!VENDOR_PATH.test(path)) throw new Error(`${from} imports ${specifier}, outside electron/ and shared/`)
       if (!seen.has(path)) {
         seen.add(path)
         queue.push(path)
