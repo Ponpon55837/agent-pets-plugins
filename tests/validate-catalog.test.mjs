@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -276,20 +276,70 @@ test('deleting a package that index.json still lists fails', () => {
   assertRejected(runValidator(['--pr', pr, '--base', base]), /A published package file is deleted, but `index\.json` still lists it/)
 })
 
-test('a new version lists the consent items it adds over the previous one', () => {
-  const base = writeCatalog('consent-base')
-  const next = themeManifest()
-  next.version = '1.1.0'
-  next.contributes.panelThemes.push({ ...next.contributes.panelThemes[0], id: 'boreal' })
-  const pr = writeCatalog('consent-pr', { manifest: next })
+/** Validates `next` as an update of the already published `previous`; both packages carry `files`. */
+function runUpdate(name, previous, next, files) {
+  const base = writeCatalog(`${name}-base`, { manifest: previous, files })
+  const pr = writeCatalog(`${name}-pr`, { manifest: next, files })
   cpSync(join(base, 'packages'), join(pr, 'packages'), { recursive: true })
   const catalog = JSON.parse(readFileSync(join(pr, 'index.json'), 'utf8'))
   catalog.plugins[0].versions.push(JSON.parse(readFileSync(join(base, 'index.json'), 'utf8')).plugins[0].versions[0])
   writeFileSync(join(pr, 'index.json'), JSON.stringify(catalog))
-  const result = runValidator(['--pr', pr, '--base', base])
+  return runValidator(['--pr', pr, '--base', base])
+}
+
+test('a new version lists the consent items it adds over the previous one', () => {
+  const next = themeManifest()
+  next.version = '1.1.0'
+  next.contributes.panelThemes.push({ ...next.contributes.panelThemes[0], id: 'boreal' })
+  const result = runUpdate('consent', themeManifest(), next)
   assert.equal(result.status, 0, result.report)
   assert.match(result.report, /Deep-checked 1 new or changed version/)
   assert.match(result.report, /Compared with `1\.0\.0`:\n- ⚠️ New consent items \(the app asks again\): `contributes:panelThemes:2`/)
+})
+
+test('a new version that adds a local-port grant lists it as a consent item', () => {
+  const manifest = (version, localPorts) => ({
+    ...themeManifest(), version, entry: 'main.js', permissions: { localPorts }, contributes: { feed: true },
+  })
+  const files = { 'main.js': new TextEncoder().encode('export default { activate() {} }\n') }
+  const result = runUpdate('local-ports', manifest('1.0.0', { list: true }), manifest('1.1.0', { list: true, terminate: true }), files)
+  assert.equal(result.status, 0, result.report)
+  assert.match(result.report, /New consent items \(the app asks again\): `localPorts:terminate`\n/)
+})
+
+test('a signature must match the package and the listed fingerprint', () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519')
+  const rawKey = publicKey.export({ type: 'spki', format: 'der' }).subarray(-32)
+  const manifest = themeManifest()
+  const signed = { 'fonts/body.woff2': WOFF2, 'plugin.json': json(manifest) }
+  const payload = Object.entries(signed).map(([path, bytes]) => `${path}\t${sha256(bytes)}\n`).join('')
+  const signature = sign(null, Buffer.from(payload), privateKey).toString('base64')
+  const files = {
+    'fonts/body.woff2': WOFF2,
+    'signature.json': json({ alg: 'ed25519', publicKey: rawKey.toString('base64'), signature }),
+  }
+  const plugin = { publicKeyFingerprint: sha256(rawKey).slice(0, 16) }
+
+  const valid = runCatalog('signed', { manifest, files, plugin })
+  assert.equal(valid.status, 0, valid.report)
+  const tampered = runCatalog('signed-tampered', { manifest: { ...manifest, author: 'Someone Else' }, files, plugin })
+  assert.equal(tampered.status, 1, tampered.report)
+  assert.match(tampered.report, /the signature is invalid/)
+  const otherKey = runCatalog('signed-other-key', { manifest, files, plugin: { publicKeyFingerprint: '0'.repeat(16) } })
+  assert.equal(otherKey.status, 1, otherKey.report)
+  assert.match(otherKey.report, /but the catalog lists `0{16}`/)
+})
+
+test('an icon must hold PNG or WebP data, whatever its extension', () => {
+  const run = (name, bytes) => runCatalog(name, {
+    manifest: { ...themeManifest(), icon: 'icon.png' },
+    files: { 'fonts/body.woff2': WOFF2, 'icon.png': new Uint8Array(bytes) },
+  })
+  const png = run('icon-png', [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  assert.equal(png.status, 0, png.report)
+  const jpeg = run('icon-jpeg', [0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0])
+  assert.equal(jpeg.status, 1, jpeg.report)
+  assert.match(jpeg.report, /`icon` `icon\.png` is not PNG or WebP/)
 })
 
 test('a long minified line is scanned in linear time', () => {
@@ -315,11 +365,23 @@ test('vendor.json lists exactly the runtime-import closure of the validator\'s v
 
 test('the import closure follows runtime imports and skips type-only ones', () => {
   const sources = {
-    'electron/a.ts': "import { b } from './b.ts'\nimport type { T } from '../src/types/t.ts'\nexport { c } from '../src/types/c.ts'\n",
+    'electron/a.ts': "import { b } from './b.ts'\nimport type { T } from '../shared/types/t.ts'\nexport { c } from '../shared/types/c.ts'\n",
     'electron/b.ts': "import {\n  type X,\n  a,\n} from './a.ts'\n",
-    'src/types/c.ts': "import './d.ts'\n",
-    'src/types/d.ts': '',
+    'shared/types/c.ts': "import './d.ts'\n",
+    'shared/types/d.ts': '',
   }
-  assert.deepEqual(runtimeImportClosure(['electron/a.ts'], path => sources[path]), ['electron/a.ts', 'electron/b.ts', 'src/types/c.ts', 'src/types/d.ts'])
-  assert.throws(() => runtimeImportClosure(['electron/e.ts'], () => "import x from '../main/x.ts'\n"), /outside electron\/ and src\/types\//)
+  assert.deepEqual(runtimeImportClosure(['electron/a.ts'], path => sources[path]), ['electron/a.ts', 'electron/b.ts', 'shared/types/c.ts', 'shared/types/d.ts'])
+  assert.throws(() => runtimeImportClosure(['electron/e.ts'], () => "import x from '../main/x.ts'\n"), /outside electron\/ and shared\//)
+})
+
+test('the import closure resolves the app\'s #shared/ alias and rejects other aliases', () => {
+  const sources = {
+    'electron/a.ts': "import { b } from '#shared/panel-theme/b.ts'\nimport type { T } from '#shared/types/t.ts'\n",
+    'shared/panel-theme/b.ts': "export { c } from '../types/c.ts'\n",
+    'shared/types/c.ts': '',
+  }
+  assert.deepEqual(runtimeImportClosure(['electron/a.ts'], path => sources[path]), ['electron/a.ts', 'shared/panel-theme/b.ts', 'shared/types/c.ts'])
+  for (const specifier of ['#src/x.ts', '#shared/../main/x.ts']) {
+    assert.throws(() => runtimeImportClosure(['electron/e.ts'], () => `import x from '${specifier}'\n`), /outside electron\/ and shared\//)
+  }
 })

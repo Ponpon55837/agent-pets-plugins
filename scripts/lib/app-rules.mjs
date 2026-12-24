@@ -15,11 +15,13 @@ export const VENDOR_FILE = resolve(VENDOR_DIR, 'vendor.json')
 const VALIDATOR_FILE = resolve(VENDOR_DIR, '../../validate-catalog.mjs')
 
 // A fixed shape, so an edited vendor.json cannot point a sync outside these app folders.
-const VENDOR_PATH = /^(?:electron|src\/types)\/[a-z0-9-]+\.ts$/
+const VENDOR_PATH = /^(?:electron|shared)\/(?:[a-z0-9-]+\/)*[a-z0-9-]+\.ts$/
 const SEMVER_CORE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
-// Static `import … from '…'`, `export … from '…'` and bare `import '…'` with a relative
-// specifier. `import type` / `export type` are erased by type stripping, so they load nothing.
-const RELATIVE_IMPORT = /^\s*(?:import|export)\s+(type\s+)?(?:[^'";]*?\sfrom\s+)?['"](\.{1,2}\/[^'"]+)['"]/gm
+// The app's own alias for shared/; package.json `imports` resolves it to the vendored copy.
+const SHARED_ALIAS = '#shared/'
+// Static `import … from '…'`, `export … from '…'` and bare `import '…'` with a relative or
+// `#alias` specifier. `import type` / `export type` are erased by type stripping, so they load nothing.
+const APP_IMPORT = /^\s*(?:import|export)\s+(type\s+)?(?:[^'";]*?\sfrom\s+)?['"]((?:\.{1,2}\/|#)[^'"]+)['"]/gm
 
 export const sha256Hex = bytes => createHash('sha256').update(bytes).digest('hex')
 
@@ -53,20 +55,22 @@ export function vendorEntries() {
 }
 
 /**
- * Every file reachable from `entries` through runtime relative imports, sorted.
+ * Every file reachable from `entries` through runtime relative and `#shared/` imports, sorted.
  * Breadth-first search over the import graph: each file is read and scanned once,
  * so the cost is O(V + E) for V files and E import edges. `read(path)` returns a
- * file's source text; an import that leaves electron/ or src/types/ throws.
+ * file's source text; an import that leaves electron/ or shared/ throws.
  */
 export function runtimeImportClosure(entries, read) {
   const seen = new Set(entries)
   const queue = [...entries]
   for (let head = 0; head < queue.length; head += 1) {
     const from = queue[head]
-    for (const [, typeOnly, specifier] of read(from).matchAll(RELATIVE_IMPORT)) {
+    for (const [, typeOnly, specifier] of read(from).matchAll(APP_IMPORT)) {
       if (typeOnly) continue
-      const path = posix.normalize(posix.join(posix.dirname(from), specifier))
-      if (!VENDOR_PATH.test(path)) throw new Error(`${from} imports ${specifier}, outside electron/ and src/types/`)
+      const path = specifier.startsWith(SHARED_ALIAS)
+        ? posix.join('shared', specifier.slice(SHARED_ALIAS.length))
+        : posix.join(posix.dirname(from), specifier)
+      if (!VENDOR_PATH.test(path)) throw new Error(`${from} imports ${specifier}, outside electron/ and shared/`)
       if (!seen.has(path)) {
         seen.add(path)
         queue.push(path)

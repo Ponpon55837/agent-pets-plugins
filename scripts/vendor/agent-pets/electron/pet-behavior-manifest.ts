@@ -1,4 +1,4 @@
-import { isRecord } from './value-guards.ts'
+import { isRecord } from '#shared/utils/value-guards.ts'
 import {
   PET_ATLAS_MAX_ROWS,
   PET_MOTION_MAX_FRAMES,
@@ -9,7 +9,7 @@ import {
   type PetAtlasGrid,
   type PetMotionManifest,
   type PetMotionOverride,
-} from '../src/types/pet-atlas.ts'
+} from '#shared/types/pet-atlas.ts'
 
 export type SanitizedPetBehaviorDefinition = PetMotionOverride
 export type SanitizedPetBehaviorManifest = PetMotionManifest

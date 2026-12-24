@@ -12,3 +12,15 @@ export function asRecord(value: unknown): Record<string, unknown> | null {
 export function recordOrEmpty(value: unknown): Record<string, unknown> {
   return isRecord(value) ? value : {}
 }
+
+/** 原型是 Object 或 null 的物件（不含類別實例）。 */
+export function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!isRecord(value)) return false
+  const prototype: unknown = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
+
+export function hasOnlyKeys(value: Record<string, unknown>, allowed: Iterable<string>): boolean {
+  const accepted = allowed instanceof Set ? allowed : new Set(allowed)
+  return Object.keys(value).every(key => accepted.has(key))
+}

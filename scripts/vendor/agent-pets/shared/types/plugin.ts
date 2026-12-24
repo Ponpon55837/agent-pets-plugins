@@ -1,5 +1,8 @@
+import type { IpcErrorCode } from './ipc.ts'
+import type { PluginErrorCode } from './plugin-errors.ts'
 import type { AppLocale } from './locale.ts'
 import type { PetMotionManifest } from './pet-atlas.ts'
+import type { PluginDataEgress } from '../utils/plugin-host-data.ts'
 
 export type PluginLocalizedText = Record<AppLocale, string>
 
@@ -145,7 +148,7 @@ export const PLUGIN_CONTRIBUTION_REGISTRY = Object.freeze({
   badge: { implementationFile: 'electron/plugin-badges.ts', hostApi: 'badge.set' },
   skins: { implementationFile: 'electron/plugin-skins.ts', hostApi: null, allowsWorkerlessPlugin: true },
   eventSource: { implementationFile: 'electron/plugin-event-source.ts', hostApi: 'agent.emit' },
-  panelThemes: { implementationFile: 'electron/plugin-panel-themes.ts', hostApi: null, allowsWorkerlessPlugin: true },
+  panelThemes: { implementationFile: 'shared/panel-theme/panel-themes.ts', hostApi: null, allowsWorkerlessPlugin: true },
 } as const)
 
 export type PluginContributionId = keyof typeof PLUGIN_CONTRIBUTION_REGISTRY
@@ -208,6 +211,10 @@ export interface PluginManifest {
     }
     storage?: boolean
     agentStatus?: boolean
+    usage?: boolean
+    quota?: boolean
+    turns?: boolean
+    skills?: boolean
     localPorts?: PluginLocalPortsPermission
   }
   contributes: PluginContributions
@@ -287,39 +294,21 @@ export interface PluginGlobalPreferencesPatch {
   resources?: Partial<PluginResourceLimits>
 }
 
-export const PLUGIN_ERROR_CODES = Object.freeze([
-  'not_permitted', 'rate_limited', 'invalid_request', 'too_large', 'timeout', 'host_not_allowed', 'disabled',
-  'queue_full', 'duplicate', 'not_found', 'too_many_enabled', 'host_unavailable', 'too_many_redirects',
-  'secret_unavailable', 'secret_not_found', 'settings_invalid', 'schedule_invalid', 'agent_status_unavailable', 'denied',
-  'port_inventory_unavailable', 'entry_stale', 'not_openable', 'process_protected',
-] as const)
-
-export type PluginErrorCode = typeof PLUGIN_ERROR_CODES[number]
-
-const pluginErrorCodeSet: ReadonlySet<string> = new Set(PLUGIN_ERROR_CODES)
-export function isPluginErrorCode(value: unknown): value is PluginErrorCode {
-  return typeof value === 'string' && pluginErrorCodeSet.has(value)
-}
-
 export type PluginRuntimeState = 'installed' | 'enabled' | 'disabled_crashed' | 'incompatible'
 
 export type PluginInstallKind = 'new' | 'update' | 'downgrade' | 'reinstall' | 'incompatible'
 export type PluginSignatureStatus = 'unsigned' | 'valid' | 'unverified'
 export type PluginSignatureChange = 'first-trust' | 'unsigned-to-signed' | 'key-changed' | 'signed-to-unsigned' | 'unchanged' | 'developer-unverified'
 
-export interface PluginInstallPlan {
+interface PluginInstallPlanBase {
   token: string
-  kind: PluginInstallKind
   source?: 'local' | 'catalog'
-  pluginId?: string
-  name?: PluginLocalizedText
-  version?: string
   author?: string
   previousVersion?: string
-  permissions?: PluginManifest['permissions']
-  contributes?: PluginManifest['contributes']
   addedPermissions: string[]
   requiresReconsent: boolean
+  /** 這次安裝之後，插件拿得到的資料新多了哪些可能的去處；沒有就省略。 */
+  dataEgress?: PluginDataEgress
   signatureStatus?: 'unsigned' | 'valid'
   signatureFingerprint?: string
   previousTrustedFingerprint?: string
@@ -328,10 +317,32 @@ export interface PluginInstallPlan {
   developerMode?: boolean
 }
 
+/** 不相容的插件只讀得出部分資訊，不能安裝；其他種類的欄位一定齊全。 */
+export type PluginInstallPlan = PluginInstallPlanBase & (
+  | {
+    kind: 'incompatible'
+    pluginId?: string
+    name?: PluginLocalizedText
+    version?: string
+    permissions?: never
+    contributes?: never
+  }
+  | {
+    kind: Exclude<PluginInstallKind, 'incompatible'>
+    pluginId: string
+    name: PluginLocalizedText
+    version: string
+    author: string
+    permissions: PluginManifest['permissions']
+    contributes: PluginManifest['contributes']
+  }
+)
+
 export interface PluginPanelPlugin {
   id: string
   currentVersion: string
-  status: PluginRuntimeState
+  /** `unreadable`：清單裡有它，但這版看不懂紀錄；不會執行，只能移除或重新安裝。這時沒有版本與 manifest。 */
+  status: PluginRuntimeState | 'unreadable'
   installedAt: number
   grantedPermissions: unknown
   manifest: PluginManifest | null
@@ -371,4 +382,4 @@ export interface PluginNotificationRecord {
 export type PluginPanelResult<T> =
   | { ok: true; value: T }
   /** `diagnostic`：開發者模式安裝提示，經清理且最多 200 字元。 */
-  | { ok: false; error: import('./ipc').IpcErrorCode; cancelled?: boolean; diagnostic?: string }
+  | { ok: false; error: IpcErrorCode; cancelled?: boolean; diagnostic?: string }
