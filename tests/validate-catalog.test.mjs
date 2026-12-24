@@ -315,13 +315,13 @@ test('vendor.json lists exactly the runtime-import closure of the validator\'s v
 
 test('the import closure follows runtime imports and skips type-only ones', () => {
   const sources = {
-    'electron/a.ts': "import { b } from './b.ts'\nimport type { T } from '../src/types/t.ts'\nexport { c } from '../src/types/c.ts'\n",
+    'electron/a.ts': "import { b } from './b.ts'\nimport type { T } from '../shared/types/t.ts'\nexport { c } from '../shared/types/c.ts'\n",
     'electron/b.ts': "import {\n  type X,\n  a,\n} from './a.ts'\n",
-    'src/types/c.ts': "import './d.ts'\n",
-    'src/types/d.ts': '',
+    'shared/types/c.ts': "import './d.ts'\n",
+    'shared/types/d.ts': '',
   }
-  assert.deepEqual(runtimeImportClosure(['electron/a.ts'], path => sources[path]), ['electron/a.ts', 'electron/b.ts', 'src/types/c.ts', 'src/types/d.ts'])
-  assert.throws(() => runtimeImportClosure(['electron/e.ts'], () => "import x from '../main/x.ts'\n"), /outside electron\/, shared\/ and src\/types\//)
+  assert.deepEqual(runtimeImportClosure(['electron/a.ts'], path => sources[path]), ['electron/a.ts', 'electron/b.ts', 'shared/types/c.ts', 'shared/types/d.ts'])
+  assert.throws(() => runtimeImportClosure(['electron/e.ts'], () => "import x from '../main/x.ts'\n"), /outside electron\/ and shared\//)
 })
 
 test('the import closure resolves the app\'s #shared/ alias and rejects other aliases', () => {
@@ -332,6 +332,6 @@ test('the import closure resolves the app\'s #shared/ alias and rejects other al
   }
   assert.deepEqual(runtimeImportClosure(['electron/a.ts'], path => sources[path]), ['electron/a.ts', 'shared/panel-theme/b.ts', 'shared/types/c.ts'])
   for (const specifier of ['#src/x.ts', '#shared/../main/x.ts']) {
-    assert.throws(() => runtimeImportClosure(['electron/e.ts'], () => `import x from '${specifier}'\n`), /outside electron\//)
+    assert.throws(() => runtimeImportClosure(['electron/e.ts'], () => `import x from '${specifier}'\n`), /outside electron\/ and shared\//)
   }
 })
