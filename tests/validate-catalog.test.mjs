@@ -276,20 +276,35 @@ test('deleting a package that index.json still lists fails', () => {
   assertRejected(runValidator(['--pr', pr, '--base', base]), /A published package file is deleted, but `index\.json` still lists it/)
 })
 
-test('a new version lists the consent items it adds over the previous one', () => {
-  const base = writeCatalog('consent-base')
-  const next = themeManifest()
-  next.version = '1.1.0'
-  next.contributes.panelThemes.push({ ...next.contributes.panelThemes[0], id: 'boreal' })
-  const pr = writeCatalog('consent-pr', { manifest: next })
+/** Validates `next` as an update of the already published `previous`; both packages carry `files`. */
+function runUpdate(name, previous, next, files) {
+  const base = writeCatalog(`${name}-base`, { manifest: previous, files })
+  const pr = writeCatalog(`${name}-pr`, { manifest: next, files })
   cpSync(join(base, 'packages'), join(pr, 'packages'), { recursive: true })
   const catalog = JSON.parse(readFileSync(join(pr, 'index.json'), 'utf8'))
   catalog.plugins[0].versions.push(JSON.parse(readFileSync(join(base, 'index.json'), 'utf8')).plugins[0].versions[0])
   writeFileSync(join(pr, 'index.json'), JSON.stringify(catalog))
-  const result = runValidator(['--pr', pr, '--base', base])
+  return runValidator(['--pr', pr, '--base', base])
+}
+
+test('a new version lists the consent items it adds over the previous one', () => {
+  const next = themeManifest()
+  next.version = '1.1.0'
+  next.contributes.panelThemes.push({ ...next.contributes.panelThemes[0], id: 'boreal' })
+  const result = runUpdate('consent', themeManifest(), next)
   assert.equal(result.status, 0, result.report)
   assert.match(result.report, /Deep-checked 1 new or changed version/)
   assert.match(result.report, /Compared with `1\.0\.0`:\n- ⚠️ New consent items \(the app asks again\): `contributes:panelThemes:2`/)
+})
+
+test('a new version that adds a local-port grant lists it as a consent item', () => {
+  const manifest = (version, localPorts) => ({
+    ...themeManifest(), version, entry: 'main.js', permissions: { localPorts }, contributes: { feed: true },
+  })
+  const files = { 'main.js': new TextEncoder().encode('export default { activate() {} }\n') }
+  const result = runUpdate('local-ports', manifest('1.0.0', { list: true }), manifest('1.1.0', { list: true, terminate: true }), files)
+  assert.equal(result.status, 0, result.report)
+  assert.match(result.report, /New consent items \(the app asks again\): `localPorts:terminate`\n/)
 })
 
 test('a long minified line is scanned in linear time', () => {

@@ -26,6 +26,7 @@ import {
   panelThemeAssetPaths,
 } from './vendor/agent-pets/shared/panel-theme/panel-themes.ts'
 import { isSemverCore } from './vendor/agent-pets/shared/types/id-patterns.ts'
+import { grantedPermissionUnits } from './vendor/agent-pets/shared/utils/plugin-permission-units.ts'
 
 const REPOSITORY = process.env.GITHUB_REPOSITORY || 'Ponpon55837/agent-pets-plugins'
 const LOCAL_PACKAGE_PREFIX = `https://raw.githubusercontent.com/${REPOSITORY}/main/packages/`
@@ -566,32 +567,6 @@ function packageProblems(files, manifest, archiveBytes) {
   return problems
 }
 
-/** Port of permissionUnits() in electron/plugin-registry.ts: each unit the user consents to. */
-function consentUnits(manifest) {
-  const units = new Set()
-  for (const [key, value] of Object.entries(manifest.permissions)) {
-    if ((key === 'network' || key === 'links') && isRecord(value) && Array.isArray(value.hosts)) {
-      for (const host of value.hosts) units.add(`${key}:${host}`)
-      if (key === 'network' && value.userGranted) units.add('network:userGranted')
-    } else if (key === 'secrets' && Array.isArray(value)) {
-      for (const secret of value) units.add(`secrets:${secret}`)
-    } else if (key === 'schedule' && value) {
-      units.add('schedule')
-    } else if (value === true) {
-      units.add(key)
-    }
-  }
-  const contributes = manifest.contributes
-  for (const key of ['feed', 'reaction', 'panelView', 'badge', 'eventSource']) if (contributes[key]) units.add(`contributes:${key}`)
-  if (contributes.commands?.length) units.add('contributes:commands')
-  if (contributes.tray?.commands.length) units.add('contributes:tray')
-  if (contributes.skins?.length) units.add(`contributes:skins:${contributes.skins.length}`)
-  const panelThemes = contributes.panelThemes ?? []
-  if (panelThemes.length) units.add(`contributes:panelThemes:${panelThemes.length}`)
-  if (panelThemes.some(theme => theme.fonts.length > 0)) units.add('contributes:panelThemeFonts')
-  return [...units].sort()
-}
-
 function scanRisks(files, where) {
   for (const [path, bytes] of files) {
     if (!['.js', '.html'].includes(extensionOf(path))) continue
@@ -633,8 +608,8 @@ function permissionSection(pluginId, version, manifest, previous) {
   ]
   const lines = [`### ${code(pluginId)} ${code(version)}`, '', '| Item | Value |', '| --- | --- |', ...(rows.length ? rows : ['| (none) | |'])]
   if (previous) {
-    const before = new Set(consentUnits(previous.manifest))
-    const added = consentUnits(manifest).filter(unit => !before.has(unit))
+    const before = new Set(grantedPermissionUnits(previous.manifest))
+    const added = grantedPermissionUnits(manifest).filter(unit => !before.has(unit))
     lines.push('', `Compared with ${code(previous.version)}:`)
     lines.push(added.length ? `- ⚠️ New consent items (the app asks again): ${added.map(item => code(item)).join(', ')}` : '- No new consent items.')
     if (added.length) warn(`${pluginId} ${version}`, `Requests more than ${code(previous.version)}; check the permission summary.`)
