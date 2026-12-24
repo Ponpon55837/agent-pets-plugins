@@ -93,6 +93,10 @@
       "sha256": "fa01d316975b5ad22b9aa3aa95f24d7f87ec0dd59ae376f415263da5916d9bd2"
     },
     {
+      "path": "shared/utils/plugin-permission-units.ts",
+      "sha256": "f6c782892973b42e922d628be153e43dca13d71844508dbbfcd7f60f3741387d"
+    },
+    {
       "path": "shared/utils/raster-image.ts",
       "sha256": "f9faf9c5a6a4a29e4eef403bcbcf79ce647b4dafdcf3148cfdd54f83ae32c48b"
     },
