@@ -23,6 +23,7 @@ import {
   PLUGIN_CATALOG_MAX_PACKAGE_BYTES,
   PLUGIN_CATALOG_MAX_PLUGINS,
   PLUGIN_CATALOG_MAX_VERSIONS,
+  comparePluginSemver,
   isPluginCatalogUrl,
 } from './vendor/agent-pets/electron/plugin-catalog.ts'
 import { parsePluginManifest } from './vendor/agent-pets/electron/plugin-manifest.ts'
@@ -174,29 +175,6 @@ function semverKey(value) {
   return `${BigInt(match[1])}.${BigInt(match[2])}.${BigInt(match[3])}-${prerelease?.join('.') ?? ''}`
 }
 
-function compareSemver(left, right) {
-  const parse = value => {
-    const match = SEMVER.exec(value)
-    return { core: [BigInt(match[1]), BigInt(match[2]), BigInt(match[3])], pre: match[4]?.split('.') ?? null }
-  }
-  const a = parse(left)
-  const b = parse(right)
-  for (let index = 0; index < 3; index += 1) {
-    if (a.core[index] !== b.core[index]) return a.core[index] < b.core[index] ? -1 : 1
-  }
-  if (a.pre === null || b.pre === null) return a.pre === b.pre ? 0 : a.pre === null ? 1 : -1
-  for (let index = 0; index < Math.min(a.pre.length, b.pre.length); index += 1) {
-    const x = a.pre[index]
-    const y = b.pre[index]
-    const xn = /^\d+$/.test(x)
-    const yn = /^\d+$/.test(y)
-    if (xn && yn && BigInt(x) !== BigInt(y)) return BigInt(x) < BigInt(y) ? -1 : 1
-    if (xn !== yn) return xn ? -1 : 1
-    if (x !== y) return x < y ? -1 : 1
-  }
-  return Math.sign(a.pre.length - b.pre.length)
-}
-
 function listFiles(root) {
   const result = new Map()
   const walk = (directory) => {
@@ -292,7 +270,7 @@ function validateCatalog(raw) {
       if (typeof version.apiVersion !== 'string' || !/^(0|[1-9]\d{0,3})$/.test(version.apiVersion)) error(vWhere, '`apiVersion` must be a numeric string such as "1".')
       if (version.minAppVersion !== undefined && !isMinAppVersion(version.minAppVersion)) {
         error(vWhere, '`minAppVersion` must be an app version such as "1.12.0" (major.minor.patch only, at most 32 characters).')
-      } else if (version.minAppVersion !== undefined && compareSemver(version.minAppVersion, RULES_APP_VERSION) > 0) {
+      } else if (version.minAppVersion !== undefined && comparePluginSemver(version.minAppVersion, RULES_APP_VERSION) > 0) {
         error(vWhere, `\`minAppVersion\` is ${code(version.minAppVersion)}, but this check uses the rules of Agent Pets ${RULES_APP_VERSION}. A maintainer must first run the "Sync app rules" workflow at a ${code(version.minAppVersion)} or later app revision.`)
       }
       if (!isPluginCatalogUrl(version.url)) error(vWhere, `\`url\` must be https on ${PLUGIN_CATALOG_ALLOWED_HOSTS.join(', ')}, without credentials or a non-443 port.`)
@@ -600,7 +578,7 @@ async function inspectVersion(root, plugin, version) {
   if (manifest.contributes.panelThemes?.length) {
     if (version.minAppVersion === undefined) {
       error(where, `Contributes \`panelThemes\`, so the catalog entry needs \`"minAppVersion": "${PANEL_THEMES_MIN_APP_VERSION}"\` or later.`)
-    } else if (isMinAppVersion(version.minAppVersion) && compareSemver(version.minAppVersion, PANEL_THEMES_MIN_APP_VERSION) < 0) {
+    } else if (isMinAppVersion(version.minAppVersion) && comparePluginSemver(version.minAppVersion, PANEL_THEMES_MIN_APP_VERSION) < 0) {
       error(where, `Contributes \`panelThemes\`, which needs Agent Pets ${PANEL_THEMES_MIN_APP_VERSION}, but \`minAppVersion\` is ${code(version.minAppVersion)}.`)
     }
   }
@@ -745,7 +723,7 @@ async function main() {
     }
     const valid = plugin.versions.filter(version => isRecord(version) && semverKey(version.version) && isPluginCatalogUrl(version.url)
       && Number.isSafeInteger(version.size) && typeof version.sha256 === 'string')
-    const ordered = [...valid].sort((a, b) => compareSemver(a.version, b.version))
+    const ordered = [...valid].sort((a, b) => comparePluginSemver(a.version, b.version))
     for (const [index, version] of ordered.entries()) {
       const base = baseVersions.get(`${plugin.id}@${version.version}`)
       if (args.base && base && JSON.stringify(base) === JSON.stringify(version) && !rekeyed.has(plugin.id)) continue
