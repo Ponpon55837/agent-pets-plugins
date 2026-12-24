@@ -27,6 +27,7 @@ import {
   isPluginCatalogUrl,
 } from './vendor/agent-pets/electron/plugin-catalog.ts'
 import { parsePluginManifest } from './vendor/agent-pets/electron/plugin-manifest.ts'
+import { PLUGIN_NET_MAX_REDIRECTS } from './vendor/agent-pets/electron/plugin-net.ts'
 import { verifyPluginSignature } from './vendor/agent-pets/electron/plugin-signature.ts'
 import {
   PANEL_THEME_FONT_MAX_BYTES,
@@ -60,7 +61,6 @@ const PANEL_THEMES_MIN_APP_VERSION = '1.12.0'
 // Invariant: the vendored rules' app version >= every minAppVersion in the catalog. A
 // plugin built for a newer app cannot be judged by older rules.
 const RULES_APP_VERSION = readVendorManifest().appVersion
-const MAX_REDIRECTS = 3
 
 const ROOT_KEYS = new Set(['schemaVersion', 'plugins'])
 const PLUGIN_KEYS = new Set(['id', 'name', 'description', 'author', 'homepage', 'publicKeyFingerprint', 'versions'])
@@ -289,7 +289,7 @@ function validateCatalog(raw) {
 
 async function download(url) {
   let current = url
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+  for (let hop = 0; hop <= PLUGIN_NET_MAX_REDIRECTS; hop += 1) {
     if (!isPluginCatalogUrl(current)) throw new Error(`redirected to a URL outside the allowlist (${code(current)})`)
     const response = await fetch(current, { redirect: 'manual', signal: AbortSignal.timeout(60_000) })
     if ([301, 302, 303, 307, 308].includes(response.status)) {
@@ -313,7 +313,7 @@ async function download(url) {
     }
     return new Uint8Array(Buffer.concat(chunks))
   }
-  throw new Error(`more than ${MAX_REDIRECTS} redirects`)
+  throw new Error(`more than ${PLUGIN_NET_MAX_REDIRECTS} redirects`)
 }
 
 /** `packages/<name>` for a catalog URL that points into this repository's main branch, '' for a bad name, else null. */
